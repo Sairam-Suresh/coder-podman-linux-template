@@ -134,7 +134,7 @@ data "coder_workspace" "me" {}
 data "coder_workspace_owner" "me" {}
 
 data "coder_external_auth" "github" {
-  id = "github"
+  id = "primary-github"
 }
 
 module "git-commit-signing" {
