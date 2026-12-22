@@ -478,9 +478,10 @@ resource "docker_image" "firewall" {
 
 # The Sidecar Firewall Container (owns the pasta network stack)
 resource "docker_container" "firewall" {
-  count = data.coder_workspace.me.start_count
-  image = docker_image.firewall.image_id
-  name  = "${local.resource_name}-firewall"
+  count    = data.coder_workspace.me.start_count
+  image    = docker_image.firewall.image_id
+  name     = "${local.resource_name}-firewall"
+  hostname = data.coder_workspace.me.name
 
   network_mode = "pasta:--map-guest-addr,${local.coder_server_ip},-t,none,-T,none,-u,auto"
 
