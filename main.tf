@@ -9,13 +9,6 @@ terraform {
   }
 }
 
-# --- Subnet Router Configuration Variable ---
-variable "subnet_router_ip" {
-  type        = string
-  description = "The LAN IP of the Raspberry Pi acting as the Tailscale subnet router."
-  default     = "192.168.18.9"
-}
-
 provider "docker" {
   host     = "unix:///var/run/docker.sock"
 }
@@ -470,107 +463,13 @@ resource "docker_image" "workspace_desktop_podman" {
   keep_locally = true
 }
 
-# 5. Firewall Sidecar Image
-resource "docker_image" "firewall" {
-  name         = "docker.io/library/alpine:3.19"
-  keep_locally = true
-}
-
-# The Sidecar Firewall Container (owns the pasta network stack)
-resource "docker_container" "firewall" {
-  count    = data.coder_workspace.me.start_count
-  image    = docker_image.firewall.image_id
-  name     = "${local.resource_name}-firewall"
-  hostname = data.coder_workspace.me.name
-
-  network_mode = "pasta:--map-guest-addr,${local.coder_server_ip},-t,none,-T,none,-u,auto"
-
-  capabilities {
-    add = ["NET_ADMIN"]
-  }
-
-  entrypoint = ["/bin/sh", "-c"]
-  command = [<<-EOT
-    set -e
-    apk add --no-cache nftables
-
-    cat <<EOF > /etc/nftables.conf
-flush ruleset
-
-table inet filter {
-  chain input {
-    type filter hook input priority 0; policy accept;
-  }
-  chain forward {
-    type filter hook forward priority 0; policy accept;
-  }
-  chain output {
-    type filter hook output priority 0; policy accept;
-
-    # 1. Allow loopback traffic
-    oif "lo" accept
-
-    # 2. Allow DHCP configuration requests
-    udp dport 67 accept
-
-    # 3. Allow DNS resolution
-    udp dport 53 accept
-    tcp dport 53 accept
-
-    # 4. Allow STUN discovery for direct connections
-    udp dport 3478 accept
-
-    # 5. Allow established & related return traffic
-    ct state established,related accept
-
-    # 6. Explicitly allow outbound traffic to the Coder server
-    ip daddr ${local.coder_server_ip} tcp dport ${local.coder_server_port} accept
-
-    # 7. Allow Tailscale CGNAT IP range (for direct WireGuard connections to laptop)
-    ip daddr 100.64.0.0/10 accept
-
-    # 8. Allow return/peer traffic to the Raspberry Pi subnet router
-    ip daddr ${var.subnet_router_ip} accept
-
-    # 9. Block internal private networks (LAN egress filter)
-    ip daddr 10.0.0.0/8 drop
-    ip daddr 172.16.0.0/12 drop
-    ip daddr 192.168.0.0/16 drop
-    ip daddr 169.254.0.0/16 drop
-    ip daddr 224.0.0.0/4 drop
-    ip daddr 240.0.0.0/4 drop
-  }
-}
-EOF
-
-    echo "[Firewall] Applying nftables configuration..."
-    nft -f /etc/nftables.conf
-
-    echo "[Firewall] Firewall rules applied successfully. Keeping sidecar active..."
-    exec sleep infinity
-  EOT
-  ]
-
-  restart = "unless-stopped"
-
-  labels {
-    label = "coder.owner"
-    value = data.coder_workspace_owner.me.name
-  }
-  labels {
-    label = "coder.workspace_id"
-    value = data.coder_workspace.me.id
-  }
-}
-
 resource "docker_container" "workspace" {
   count    = data.coder_workspace.me.start_count
   image    = local.container_image
   name     = local.resource_name
   hostname = data.coder_workspace.me.name
 
-  # Connect to the Firewall's network namespace
-  network_mode = "container:${docker_container.firewall[count.index].name}"
+  network_mode = "pasta:--map-guest-addr,${local.coder_server_ip},-t,none,-T,none,-u,auto"
 
   userns_mode = "keep-id:uid=1000,gid=1000"
   user        = "1000:1000"
@@ -737,11 +636,6 @@ YAML
   }
 
   restart = "unless-stopped"
-
-  # Depend on firewall sidecar so network namespace exists
-  depends_on = [
-    docker_container.firewall
-  ]
 
   labels {
     label = "coder.owner"
