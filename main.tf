@@ -469,7 +469,7 @@ resource "docker_container" "workspace" {
   name     = local.resource_name
   hostname = data.coder_workspace.me.name
 
-  network_mode = "pasta:--map-guest-addr,${local.coder_server_ip},-t,none,-T,none,-u,auto"
+  network_mode = "pasta:--map-guest-addr,${local.coder_server_ip},-t,none,-T,7080,-u,auto"
 
   userns_mode = "keep-id:uid=1000,gid=1000"
   user        = "1000:1000"
