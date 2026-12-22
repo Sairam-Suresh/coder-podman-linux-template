@@ -16,7 +16,7 @@ provider "docker" {
 locals {
   username = data.coder_workspace_owner.me.name
 
-  coder_server_ip   = "169.254.1.5"
+  coder_server_ip   = "127.0.0.1"
   coder_server_port = 7080
   coder_server_url  = "http://${local.coder_server_ip}:${local.coder_server_port}/"
 
@@ -469,7 +469,7 @@ resource "docker_container" "workspace" {
   name     = local.resource_name
   hostname = data.coder_workspace.me.name
 
-  network_mode = "pasta:--map-guest-addr,${local.coder_server_ip},-t,none,-T,7080,-u,auto"
+  network_mode = "pasta:-t,none,-T,7080,-u,auto"
 
   userns_mode = "keep-id:uid=1000,gid=1000"
   user        = "1000:1000"
