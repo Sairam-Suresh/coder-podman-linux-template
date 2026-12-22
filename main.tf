@@ -527,10 +527,10 @@ resource "docker_container" "workspace" {
     sudo apt update
 
     # Install nftables on demand and set up passive port ${local.coder_server_port} accounting
-    if ! command -v nft >/dev/null 2>&1; then
+    if [ ! -x /usr/sbin/nft ] && ! command -v nft >/dev/null 2>&1; then
       sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nftables || true
     fi
-    if command -v nft >/dev/null 2>&1; then
+    if [ -x /usr/sbin/nft ] || command -v nft >/dev/null 2>&1; then
       sudo nft delete table inet coder_accounting 2>/dev/null || true
       sudo nft -f - <<'NFT' || echo "Warning: Failed to apply nftables accounting rules"
 table inet coder_accounting {
