@@ -614,8 +614,8 @@ resource "docker_container" "workspace" {
     export NODE_EXTRA_CA_CERTS="$CERT_DIR/ca-bundle.crt"
 
     # Map Coder host alias to the direct server IP
-    if ! grep -q "coder.service.internal" /etc/hosts 2>/dev/null; then
-      echo "${local.coder_server_ip} coder.service.internal" | sudo tee -a /etc/hosts
+    if ! grep -q "coder.lab.internal" /etc/hosts 2>/dev/null; then
+      echo "${local.coder_server_ip} coder.lab.internal" | sudo tee -a /etc/hosts
     fi
 
     # Ensure Podman global configuration sets CODER_AGENT_URL for child containers (devcontainers)
