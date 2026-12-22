@@ -50,7 +50,7 @@ locals {
   )
 
   # Compile standard hardware devices to mount
-  gpu_devices  = local.enable_gpu ? ["/dev/dri/card0", "/dev/dri/renderD128"] : []
+  gpu_devices  = local.enable_gpu ? ["/dev/dri/card1", "/dev/dri/renderD128"] : []
   kvm_devices  = local.enable_kvm ? ["/dev/kvm"] : []
   fuse_devices = data.coder_parameter.enable_devcontainer.value == "true" ? ["/dev/fuse"] : []
 
@@ -98,7 +98,7 @@ data "coder_parameter" "enable_gpu" {
   type         = "bool"
   name         = "enable_gpu"
   display_name = "Enable GPU Acceleration"
-  description  = "Mount host GPU devices /dev/dri/card0 and /dev/dri/renderD128 into the workspace container for hardware acceleration."
+  description  = "Mount host GPU devices /dev/dri/card1 and /dev/dri/renderD128 into the workspace container for hardware acceleration."
   default      = data.coder_parameter.install_de.value == "true" ? "true" : "false"
   mutable      = true
 }
