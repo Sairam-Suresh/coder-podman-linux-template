@@ -49,7 +49,7 @@ jobs:
       - name: Set up Coder CLI
         uses: coder/setup-action@v1
         with:
-          access_url: "https://coder.service.internal"
+          access_url: "https://coder.lab.internal"
           coder_session_token: ${{ secrets.CODER_SESSION_TOKEN }}
 
       - name: Validate Terraform template

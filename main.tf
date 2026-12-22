@@ -17,8 +17,7 @@ variable "subnet_router_ip" {
 }
 
 provider "docker" {
-  host     = "ssh://workspaces@host.containers.internal:22"
-  ssh_opts = ["-o", "StrictHostKeyChecking=no"]
+  host     = "unix:///var/run/docker.sock"
 }
 
 locals {
