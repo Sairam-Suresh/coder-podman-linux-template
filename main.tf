@@ -242,6 +242,30 @@ resource "coder_agent" "main" {
     interval     = 10
     timeout      = 1
   }
+
+  metadata {
+    display_name = "Network I/O"
+    key          = "8_network_io"
+    script       = <<-EOT
+      awk 'NR>2 { sub(/:/, " "); if ($1 != "lo") { rx += $2; tx += $10 } } END { printf "RX: %.1f MB | TX: %.1f MB", rx/1048576, tx/1048576 }' /proc/net/dev
+    EOT
+    interval     = 10
+    timeout      = 1
+  }
+
+  metadata {
+    display_name = "Coder Relay I/O"
+    key          = "9_coder_io"
+    script       = <<-EOT
+      sudo nft list table inet coder_accounting 2>/dev/null | awk '
+        /comment "rx"/ { for (i=1; i<=NF; i++) if ($i == "bytes") rx = $(i+1) }
+        /comment "tx"/ { for (i=1; i<=NF; i++) if ($i == "bytes") tx = $(i+1) }
+        END { printf "RX: %.1f MB | TX: %.1f MB", rx/1048576, tx/1048576 }
+      '
+    EOT
+    interval     = 10
+    timeout      = 2
+  }
 }
 
 module "code-server" {
@@ -481,7 +505,7 @@ resource "docker_container" "workspace" {
   ] : []
 
   capabilities {
-    add = data.coder_parameter.enable_devcontainer.value == "true" ? ["SYS_ADMIN", "SYS_PTRACE"] : []
+    add = data.coder_parameter.enable_devcontainer.value == "true" ? ["SYS_ADMIN", "SYS_PTRACE", "NET_ADMIN"] : ["NET_ADMIN"]
   }
 
   entrypoint = ["bash", "-c"]
@@ -501,6 +525,26 @@ resource "docker_container" "workspace" {
     sudo chmod 775 /workspaces
 
     sudo apt update
+
+    # Install nftables on demand and set up passive port ${local.coder_server_port} accounting
+    if ! command -v nft >/dev/null 2>&1; then
+      sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nftables || true
+    fi
+    if command -v nft >/dev/null 2>&1; then
+      sudo nft delete table inet coder_accounting 2>/dev/null || true
+      sudo nft -f - <<'NFT' || echo "Warning: Failed to apply nftables accounting rules"
+table inet coder_accounting {
+  chain input {
+    type filter hook input priority 0; policy accept;
+    iif "lo" tcp sport ${local.coder_server_port} counter comment "rx"
+  }
+  chain output {
+    type filter hook output priority 0; policy accept;
+    oif "lo" tcp dport ${local.coder_server_port} counter comment "tx"
+  }
+}
+NFT
+    fi
 
     # Create certificate directory and copy system bundle for nested container runtimes
     CERT_DIR="$HOME/.local/share/ca-certificates"
