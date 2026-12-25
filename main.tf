@@ -328,11 +328,6 @@ resource "coder_script" "antigravity" {
 
     export PATH="$HOME/.local/bin:$PATH"
 
-    # Install tmux so agy --remote-control stays alive across web terminal disconnects
-    if ! command -v tmux >/dev/null 2>&1; then
-      sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tmux >/dev/null 2>&1 || true
-    fi
-
     # Install Antigravity CLI on first start, or keep it up to date
     if ! command -v agy >/dev/null 2>&1; then
       echo "Installing Antigravity CLI..."
@@ -358,16 +353,16 @@ resource "coder_script" "antigravity" {
       [ -d "${local.workdir}" ] && break
       sleep 1
     done
-    WORKDIR="${local.workdir}"
-    [ -d "$WORKDIR" ] || WORKDIR="$HOME"
+    cd "${local.workdir}" 2>/dev/null || cd "$HOME"
 
-    # Start agy --remote-control in a persistent detached tmux session if already authenticated
+    # Start the headless Remote Control daemon with the exact workspace name if already signed in
     if agy login --status >/dev/null 2>&1; then
-      if command -v tmux >/dev/null 2>&1 && ! tmux has-session -t antigravity 2>/dev/null; then
-        AGY_BIN="$(command -v agy)"
-        tmux new-session -d -s antigravity -c "$WORKDIR" "$AGY_BIN --remote-control"
-        tmux set-option -t antigravity status off 2>/dev/null || true
-        echo "Started Antigravity Remote Control in tmux session 'antigravity'."
+      SERVER_STATUS="$(agy server status 2>/dev/null || true)"
+      if ! (printf '%s\n' "$SERVER_STATUS" | grep -qi "running" && printf '%s\n' "$SERVER_STATUS" | grep -qi "remote-control"); then
+        if printf '%s\n' "$SERVER_STATUS" | grep -qi "running"; then
+          agy server stop >/dev/null 2>&1 || true
+        fi
+        agy remote-control start --name "${data.coder_workspace.me.name}" </dev/null
       fi
     else
       echo "Antigravity CLI is not signed in yet. Open the 'Antigravity CLI' app to sign in and start Remote Control."
@@ -408,16 +403,20 @@ resource "coder_app" "antigravity_cli" {
       agy login --no-browser
     fi
 
-    if command -v tmux >/dev/null 2>&1; then
-      if ! tmux has-session -t antigravity 2>/dev/null; then
-        AGY_BIN="$(command -v agy)"
-        tmux new-session -d -s antigravity -c "${local.workdir}" "$AGY_BIN --remote-control"
-        tmux set-option -t antigravity status off 2>/dev/null || true
+    if agy login --status >/dev/null 2>&1; then
+      SERVER_STATUS="$(agy server status 2>/dev/null || true)"
+      if ! (printf '%s\n' "$SERVER_STATUS" | grep -qi "running" && printf '%s\n' "$SERVER_STATUS" | grep -qi "remote-control"); then
+        if printf '%s\n' "$SERVER_STATUS" | grep -qi "running"; then
+          agy server stop >/dev/null 2>&1 || true
+        fi
+        agy remote-control start --name "${data.coder_workspace.me.name}" </dev/null
       fi
-      exec tmux attach-session -d -t antigravity
     fi
 
-    exec agy --remote-control
+    if agy server status 2>/dev/null | grep -qi "running"; then
+      exec agy --server
+    fi
+    exec agy
   EOT
 }
 
