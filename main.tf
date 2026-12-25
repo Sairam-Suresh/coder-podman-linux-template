@@ -355,9 +355,19 @@ resource "coder_script" "antigravity" {
     done
     cd "${local.workdir}" 2>/dev/null || cd "$HOME"
 
+    # Check for an existing agy --hub process without matching bash -c wrapper cmdlines
+    is_hub_running() {
+      for p in $(pgrep -x agy 2>/dev/null); do
+        if tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- '--hub'; then
+          return 0
+        fi
+      done
+      return 1
+    }
+
     # Start agy --hub --remote-control in background if already authenticated
     if agy login --status >/dev/null 2>&1; then
-      if ! pgrep -f '[a]gy --hub' >/dev/null 2>&1; then
+      if ! is_hub_running; then
         mkdir -p "$HOME/.gemini/antigravity-cli"
         LOG_FILE="$HOME/.gemini/antigravity-cli/hub.log"
         setsid nohup agy --hub --remote-control </dev/null >>"$LOG_FILE" 2>&1 &
@@ -382,6 +392,15 @@ resource "coder_app" "antigravity_cli" {
     mkdir -p "${local.workdir}"
     cd "${local.workdir}"
 
+    is_hub_running() {
+      for p in $(pgrep -x agy 2>/dev/null); do
+        if tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- '--hub'; then
+          return 0
+        fi
+      done
+      return 1
+    }
+
     if ! command -v agy >/dev/null 2>&1; then
       echo "Waiting for Antigravity CLI installation..."
       i=0
@@ -402,7 +421,7 @@ resource "coder_app" "antigravity_cli" {
       agy login --no-browser
     fi
 
-    if agy login --status >/dev/null 2>&1 && ! pgrep -f '[a]gy --hub' >/dev/null 2>&1; then
+    if agy login --status >/dev/null 2>&1 && ! is_hub_running; then
       mkdir -p "$HOME/.gemini/antigravity-cli"
       setsid nohup agy --hub --remote-control </dev/null >>"$HOME/.gemini/antigravity-cli/hub.log" 2>&1 &
       echo "Started Antigravity Remote Control hub in background."
