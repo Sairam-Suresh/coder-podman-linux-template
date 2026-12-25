@@ -348,6 +348,32 @@ resource "coder_script" "antigravity" {
       "$MCP_CONFIG" > "$MCP_CONFIG.tmp" && mv "$MCP_CONFIG.tmp" "$MCP_CONFIG"
     chmod 600 "$MCP_CONFIG"
 
+    # Allow all tool calls without confirmation inside this workspace container
+    mkdir -p "$HOME/.gemini/antigravity-cli"
+    AGY_SETTINGS="$HOME/.gemini/antigravity-cli/settings.json"
+    if [ ! -s "$AGY_SETTINGS" ] || ! jq empty "$AGY_SETTINGS" >/dev/null 2>&1; then
+      echo '{}' > "$AGY_SETTINGS"
+    fi
+    jq --arg workdir "${local.workdir}" '
+      .agentMode = "accept-edits" |
+      .toolPermission = "always-proceed" |
+      .artifactReviewPolicy = "always-proceed" |
+      .allowNonWorkspaceAccess = true |
+      .enableTerminalSandbox = false |
+      .sharedServer = "attach" |
+      .trustedWorkspaces = (((.trustedWorkspaces // []) + [$workdir]) | unique) |
+      .permissions = (.permissions // {}) |
+      .permissions.allow = (((.permissions.allow // []) + [
+        "read_file(*)",
+        "write_file(*)",
+        "command(*)",
+        "read_url(*)",
+        "execute_url(*)",
+        "mcp(*)"
+      ]) | unique)
+    ' "$AGY_SETTINGS" > "$AGY_SETTINGS.tmp" && mv "$AGY_SETTINGS.tmp" "$AGY_SETTINGS"
+    chmod 600 "$AGY_SETTINGS"
+
     # Wait briefly for workspace directory (e.g., git-clone) before starting Remote Control
     for _ in $(seq 1 30); do
       [ -d "${local.workdir}" ] && break
