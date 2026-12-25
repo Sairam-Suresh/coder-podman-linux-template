@@ -49,6 +49,15 @@ locals {
 
   # Combine all required devices cleanly
   device_list = concat(local.gpu_devices, local.kvm_devices, local.fuse_devices)
+
+  # Base64-encoded GitHub MCP server entry for Antigravity CLI (~/.gemini/config/mcp_config.json)
+  antigravity_github_mcp_b64 = base64encode(jsonencode({
+    url = "https://api.githubcopilot.com/mcp/"
+    headers = {
+      Authorization = "Bearer ${data.coder_external_auth.github.access_token}"
+    }
+    type = "http"
+  }))
 }
 
 data "coder_parameter" "install_de" {
@@ -306,24 +315,101 @@ module "jetbrains_gateway" {
   order      = 2
 }
 
-module "antigravity" {
-  count    = data.coder_workspace.me.start_count
-  source   = "registry.coder.com/coder/antigravity/coder"
-  version  = "~> 1.0.1"
-  agent_id = coder_agent.main[count.index].id
-  folder   = local.workdir
+resource "coder_script" "antigravity" {
+  count              = data.coder_workspace.me.start_count
+  agent_id           = coder_agent.main[count.index].id
+  display_name       = "Antigravity CLI & Remote Control"
+  icon               = "/icon/antigravity.svg"
+  run_on_start       = true
+  start_blocks_login = false
+  script             = <<-EOT
+    #!/usr/bin/env bash
+    set -euo pipefail
 
-  mcp = jsonencode({
-    mcpServers = {
-      "github" : {
-        "url" : "https://api.githubcopilot.com/mcp/",
-        "headers" : {
-          "Authorization" : "Bearer ${data.coder_external_auth.github.access_token}",
-        },
-        "type" : "http"
-      }
-    }
-  })
+    export PATH="$HOME/.local/bin:$PATH"
+
+    # Install Antigravity CLI on first start, or keep it up to date
+    if ! command -v agy >/dev/null 2>&1; then
+      echo "Installing Antigravity CLI..."
+      curl -fsSL https://antigravity.google/cli/install.sh | bash
+    else
+      agy update >/dev/null 2>&1 || true
+    fi
+
+    # Configure GitHub MCP server for Antigravity CLI (preserving any existing MCP servers)
+    mkdir -p "$HOME/.gemini/config"
+    MCP_CONFIG="$HOME/.gemini/config/mcp_config.json"
+    if [ ! -s "$MCP_CONFIG" ] || ! jq empty "$MCP_CONFIG" >/dev/null 2>&1; then
+      echo '{}' > "$MCP_CONFIG"
+    fi
+    GITHUB_MCP="$(printf '%s' "${local.antigravity_github_mcp_b64}" | base64 -d)"
+    jq --argjson github "$GITHUB_MCP" \
+      '.mcpServers = (.mcpServers // {}) | .mcpServers.github = $github' \
+      "$MCP_CONFIG" > "$MCP_CONFIG.tmp" && mv "$MCP_CONFIG.tmp" "$MCP_CONFIG"
+    chmod 600 "$MCP_CONFIG"
+
+    # Wait briefly for workspace directory (e.g., git-clone) before starting hub
+    for _ in $(seq 1 30); do
+      [ -d "${local.workdir}" ] && break
+      sleep 1
+    done
+    cd "${local.workdir}" 2>/dev/null || cd "$HOME"
+
+    # Start agy --hub --remote-control in background if already authenticated
+    if agy login --status >/dev/null 2>&1; then
+      if ! pgrep -f '[a]gy --hub' >/dev/null 2>&1; then
+        mkdir -p "$HOME/.gemini/antigravity-cli"
+        LOG_FILE="$HOME/.gemini/antigravity-cli/hub.log"
+        setsid nohup agy --hub --remote-control </dev/null >>"$LOG_FILE" 2>&1 &
+        echo "Started Antigravity Remote Control hub in background (log: $LOG_FILE)"
+      fi
+    else
+      echo "Antigravity CLI is not signed in yet. Open the 'Antigravity CLI' app to complete sign-in; Remote Control will start automatically once authenticated."
+    fi
+  EOT
+}
+
+resource "coder_app" "antigravity_cli" {
+  count        = data.coder_workspace.me.start_count
+  agent_id     = coder_agent.main[count.index].id
+  slug         = "antigravity-cli"
+  display_name = "Antigravity CLI"
+  icon         = "/icon/antigravity.svg"
+  order        = 3
+  open_in      = "tab"
+  command      = <<-EOT
+    export PATH="$HOME/.local/bin:$PATH"
+    mkdir -p "${local.workdir}"
+    cd "${local.workdir}"
+
+    if ! command -v agy >/dev/null 2>&1; then
+      echo "Waiting for Antigravity CLI installation..."
+      i=0
+      while [ "$i" -lt 60 ]; do
+        command -v agy >/dev/null 2>&1 && break
+        sleep 1
+        i=$((i + 1))
+      done
+    fi
+
+    if ! command -v agy >/dev/null 2>&1; then
+      echo "Antigravity CLI not found. Installing now..."
+      curl -fsSL https://antigravity.google/cli/install.sh | bash
+    fi
+
+    if ! agy login --status >/dev/null 2>&1; then
+      echo "Not signed in to Antigravity. Starting headless sign-in..."
+      agy login --no-browser
+    fi
+
+    if agy login --status >/dev/null 2>&1 && ! pgrep -f '[a]gy --hub' >/dev/null 2>&1; then
+      mkdir -p "$HOME/.gemini/antigravity-cli"
+      setsid nohup agy --hub --remote-control </dev/null >>"$HOME/.gemini/antigravity-cli/hub.log" 2>&1 &
+      echo "Started Antigravity Remote Control hub in background."
+    fi
+
+    exec agy
+  EOT
 }
 
 module "git-clone" {
