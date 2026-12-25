@@ -328,6 +328,11 @@ resource "coder_script" "antigravity" {
 
     export PATH="$HOME/.local/bin:$PATH"
 
+    # Install tmux so agy --remote-control stays alive across web terminal disconnects
+    if ! command -v tmux >/dev/null 2>&1; then
+      sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tmux >/dev/null 2>&1 || true
+    fi
+
     # Install Antigravity CLI on first start, or keep it up to date
     if ! command -v agy >/dev/null 2>&1; then
       echo "Installing Antigravity CLI..."
@@ -348,33 +353,24 @@ resource "coder_script" "antigravity" {
       "$MCP_CONFIG" > "$MCP_CONFIG.tmp" && mv "$MCP_CONFIG.tmp" "$MCP_CONFIG"
     chmod 600 "$MCP_CONFIG"
 
-    # Wait briefly for workspace directory (e.g., git-clone) before starting hub
+    # Wait briefly for workspace directory (e.g., git-clone) before starting Remote Control
     for _ in $(seq 1 30); do
       [ -d "${local.workdir}" ] && break
       sleep 1
     done
-    cd "${local.workdir}" 2>/dev/null || cd "$HOME"
+    WORKDIR="${local.workdir}"
+    [ -d "$WORKDIR" ] || WORKDIR="$HOME"
 
-    # Check for an existing agy --hub process without matching bash -c wrapper cmdlines
-    is_hub_running() {
-      for p in $(pgrep -x agy 2>/dev/null); do
-        if tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- '--hub'; then
-          return 0
-        fi
-      done
-      return 1
-    }
-
-    # Start agy --hub --remote-control in background if already authenticated
+    # Start agy --remote-control in a persistent detached tmux session if already authenticated
     if agy login --status >/dev/null 2>&1; then
-      if ! is_hub_running; then
-        mkdir -p "$HOME/.gemini/antigravity-cli"
-        LOG_FILE="$HOME/.gemini/antigravity-cli/hub.log"
-        setsid nohup agy --hub --remote-control </dev/null >>"$LOG_FILE" 2>&1 &
-        echo "Started Antigravity Remote Control hub in background (log: $LOG_FILE)"
+      if command -v tmux >/dev/null 2>&1 && ! tmux has-session -t antigravity 2>/dev/null; then
+        AGY_BIN="$(command -v agy)"
+        tmux new-session -d -s antigravity -c "$WORKDIR" "$AGY_BIN --remote-control"
+        tmux set-option -t antigravity status off 2>/dev/null || true
+        echo "Started Antigravity Remote Control in tmux session 'antigravity'."
       fi
     else
-      echo "Antigravity CLI is not signed in yet. Open the 'Antigravity CLI' app to complete sign-in; Remote Control will start automatically once authenticated."
+      echo "Antigravity CLI is not signed in yet. Open the 'Antigravity CLI' app to sign in and start Remote Control."
     fi
   EOT
 }
@@ -391,15 +387,6 @@ resource "coder_app" "antigravity_cli" {
     export PATH="$HOME/.local/bin:$PATH"
     mkdir -p "${local.workdir}"
     cd "${local.workdir}"
-
-    is_hub_running() {
-      for p in $(pgrep -x agy 2>/dev/null); do
-        if tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- '--hub'; then
-          return 0
-        fi
-      done
-      return 1
-    }
 
     if ! command -v agy >/dev/null 2>&1; then
       echo "Waiting for Antigravity CLI installation..."
@@ -421,13 +408,16 @@ resource "coder_app" "antigravity_cli" {
       agy login --no-browser
     fi
 
-    if agy login --status >/dev/null 2>&1 && ! is_hub_running; then
-      mkdir -p "$HOME/.gemini/antigravity-cli"
-      setsid nohup agy --hub --remote-control </dev/null >>"$HOME/.gemini/antigravity-cli/hub.log" 2>&1 &
-      echo "Started Antigravity Remote Control hub in background."
+    if command -v tmux >/dev/null 2>&1; then
+      if ! tmux has-session -t antigravity 2>/dev/null; then
+        AGY_BIN="$(command -v agy)"
+        tmux new-session -d -s antigravity -c "${local.workdir}" "$AGY_BIN --remote-control"
+        tmux set-option -t antigravity status off 2>/dev/null || true
+      fi
+      exec tmux attach-session -d -t antigravity
     fi
 
-    exec agy
+    exec agy --remote-control
   EOT
 }
 
