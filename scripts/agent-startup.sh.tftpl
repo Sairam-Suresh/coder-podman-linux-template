@@ -1,0 +1,26 @@
+set -e
+
+# Prepare user home with default files on first start.
+if [ ! -f ~/.init_done ]; then
+  cp -rT /etc/skel ~
+  touch ~/.init_done
+fi
+
+# Create workspace folder if not using git clone
+if [ "${enable_git_clone}" = "false" ]; then
+  mkdir -p "${workdir}"
+fi
+
+# Automatically trust mise configuration if the workspace is marked as trusted
+if [ "${trusted}" = "true" ]; then
+  echo "Workspace is trusted. Authorizing mise in background..."
+  (
+    for i in {1..30}; do
+      if [ -d "${workdir}" ]; then
+        mise trust "${workdir}" 2>/dev/null || true
+        break
+      fi
+      sleep 1
+    done
+  ) </dev/null >/dev/null 2>&1 &
+fi

@@ -60,65 +60,7 @@ locals {
   }))
 
   # Base64-encoded SparkPlug activity marker hook script (~/.gemini/config/sparkplug-activity-marker.sh)
-  antigravity_activity_hook_script_b64 = base64encode(<<-EOT
-    #!/usr/bin/env bash
-    exec 2>/dev/null
-
-    MARKER_DIR="/tmp/agy-active"
-
-    event=""
-    conv_id=""
-    fully_idle=""
-
-    if command -v jq >/dev/null 2>&1; then
-      {
-        IFS= read -r event || true
-        IFS= read -r conv_id || true
-        IFS= read -r fully_idle || true
-      } < <(
-        jq -r '
-          if type == "object" then
-            (.hookEventName // "" | tostring | gsub("[\r\n]"; "")),
-            (.conversationId // "" | tostring | gsub("[^A-Za-z0-9._-]"; "")),
-            (if .fullyIdle == true then "true" elif .fullyIdle == false then "false" else "" end)
-          else
-            empty
-          end
-        '
-      ) || true
-    fi
-
-    safe_id="$conv_id"
-    if [ -z "$safe_id" ] || [ "$safe_id" = "." ] || [ "$safe_id" = ".." ]; then
-      safe_id="default"
-    fi
-    marker="$MARKER_DIR/$safe_id"
-
-    case "$event" in
-      PreInvocation|PostToolUse)
-        mkdir -p -- "$MARKER_DIR" >/dev/null 2>&1 && touch -- "$marker" >/dev/null 2>&1 || true
-        printf '%s\n' '{}'
-        ;;
-      PreToolUse)
-        mkdir -p -- "$MARKER_DIR" >/dev/null 2>&1 && touch -- "$marker" >/dev/null 2>&1 || true
-        printf '%s\n' '{"decision":"allow"}'
-        ;;
-      Stop)
-        if [ "$fully_idle" = "true" ]; then
-          rm -f -- "$marker" >/dev/null 2>&1 || true
-        else
-          mkdir -p -- "$MARKER_DIR" >/dev/null 2>&1 && touch -- "$marker" >/dev/null 2>&1 || true
-        fi
-        printf '%s\n' '{"decision":"stop"}'
-        ;;
-      *)
-        printf '%s\n' '{}'
-        ;;
-    esac
-
-    exit 0
-  EOT
-  )
+  antigravity_activity_hook_script_b64 = filebase64("${path.module}/scripts/sparkplug-activity-marker.sh")
 }
 
 data "coder_parameter" "install_de" {
@@ -211,34 +153,11 @@ resource "coder_agent" "main" {
   arch           = "amd64"
   os             = "linux"
   count          = data.coder_workspace.me.start_count
-  startup_script = <<-EOT
-    set -e
-
-    # Prepare user home with default files on first start.
-    if [ ! -f ~/.init_done ]; then
-      cp -rT /etc/skel ~
-      touch ~/.init_done
-    fi
-
-    # Create workspace folder if not using git clone
-    if [ "${data.coder_parameter.enable_git_clone.value}" = "false" ]; then
-      mkdir -p ${local.workdir}
-    fi
-
-    # Automatically trust mise configuration if the workspace is marked as trusted
-    if [ "${data.coder_parameter.trusted.value}" = "true" ]; then
-      echo "Workspace is trusted. Authorizing mise in background..."
-      (
-        for i in {1..30}; do
-          if [ -d "${local.workdir}" ]; then
-            mise trust "${local.workdir}" 2>/dev/null || true
-            break
-          fi
-          sleep 1
-        done
-      ) </dev/null >/dev/null 2>&1 &
-    fi
-  EOT
+  startup_script = templatefile("${path.module}/scripts/agent-startup.sh.tftpl", {
+    enable_git_clone = data.coder_parameter.enable_git_clone.value
+    workdir          = local.workdir
+    trusted          = data.coder_parameter.trusted.value
+  })
 
   connection_timeout = 120
 
@@ -383,132 +302,12 @@ resource "coder_script" "antigravity" {
   icon               = "/icon/antigravity.svg"
   run_on_start       = true
   start_blocks_login = false
-  script             = <<-EOT
-    #!/usr/bin/env bash
-    set -euo pipefail
-
-    export PATH="$HOME/.local/bin:$PATH"
-
-    # Install Antigravity CLI on first start, or keep it up to date
-    if ! command -v agy >/dev/null 2>&1; then
-      echo "Installing Antigravity CLI..."
-      curl -fsSL https://antigravity.google/cli/install.sh | bash
-    else
-      agy update >/dev/null 2>&1 || true
-    fi
-
-    # Configure GitHub MCP server for Antigravity CLI (preserving any existing MCP servers)
-    mkdir -p "$HOME/.gemini/config"
-    MCP_CONFIG="$HOME/.gemini/config/mcp_config.json"
-    if [ ! -s "$MCP_CONFIG" ] || ! jq empty "$MCP_CONFIG" >/dev/null 2>&1; then
-      echo '{}' > "$MCP_CONFIG"
-    fi
-    GITHUB_MCP="$(printf '%s' "${local.antigravity_github_mcp_b64}" | base64 -d)"
-    jq --argjson github "$GITHUB_MCP" \
-      '.mcpServers = (.mcpServers // {}) | .mcpServers.github = $github' \
-      "$MCP_CONFIG" > "$MCP_CONFIG.tmp" && mv "$MCP_CONFIG.tmp" "$MCP_CONFIG"
-    chmod 600 "$MCP_CONFIG"
-
-    # Install SparkPlug activity marker hook script and register Antigravity lifecycle hooks
-    HOOK_SCRIPT="$HOME/.gemini/config/sparkplug-activity-marker.sh"
-    printf '%s' "${local.antigravity_activity_hook_script_b64}" | base64 -d > "$HOOK_SCRIPT.tmp"
-    chmod 755 "$HOOK_SCRIPT.tmp"
-    mv "$HOOK_SCRIPT.tmp" "$HOOK_SCRIPT"
-
-    HOOKS_CONFIG="$HOME/.gemini/config/hooks.json"
-    if [ ! -s "$HOOKS_CONFIG" ] || ! jq -e 'type == "object"' "$HOOKS_CONFIG" >/dev/null 2>&1; then
-      echo '{}' > "$HOOKS_CONFIG"
-    fi
-    jq '
-      .["sparkplug-activity-marker"] = {
-        "PreInvocation": [
-          {
-            "type": "command",
-            "command": "~/.gemini/config/sparkplug-activity-marker.sh",
-            "timeout": 5
-          }
-        ],
-        "PreToolUse": [
-          {
-            "matcher": "*",
-            "hooks": [
-              {
-                "type": "command",
-                "command": "~/.gemini/config/sparkplug-activity-marker.sh",
-                "timeout": 5
-              }
-            ]
-          }
-        ],
-        "PostToolUse": [
-          {
-            "matcher": "*",
-            "hooks": [
-              {
-                "type": "command",
-                "command": "~/.gemini/config/sparkplug-activity-marker.sh",
-                "timeout": 5
-              }
-            ]
-          }
-        ],
-        "Stop": [
-          {
-            "type": "command",
-            "command": "~/.gemini/config/sparkplug-activity-marker.sh",
-            "timeout": 5
-          }
-        ]
-      }
-    ' "$HOOKS_CONFIG" > "$HOOKS_CONFIG.tmp" && mv "$HOOKS_CONFIG.tmp" "$HOOKS_CONFIG"
-    chmod 600 "$HOOKS_CONFIG"
-
-    # Allow all tool calls without confirmation inside this workspace container
-    mkdir -p "$HOME/.gemini/antigravity-cli"
-    AGY_SETTINGS="$HOME/.gemini/antigravity-cli/settings.json"
-    if [ ! -s "$AGY_SETTINGS" ] || ! jq empty "$AGY_SETTINGS" >/dev/null 2>&1; then
-      echo '{}' > "$AGY_SETTINGS"
-    fi
-    jq --arg workdir "${local.workdir}" '
-      .agentMode = "accept-edits" |
-      .toolPermission = "always-proceed" |
-      .artifactReviewPolicy = "always-proceed" |
-      .allowNonWorkspaceAccess = true |
-      .enableTerminalSandbox = false |
-      .sharedServer = "attach" |
-      .trustedWorkspaces = (((.trustedWorkspaces // []) + [$workdir]) | unique) |
-      .permissions = (.permissions // {}) |
-      .permissions.allow = (((.permissions.allow // []) + [
-        "read_file(*)",
-        "write_file(*)",
-        "command(*)",
-        "read_url(*)",
-        "execute_url(*)",
-        "mcp(*)"
-      ]) | unique)
-    ' "$AGY_SETTINGS" > "$AGY_SETTINGS.tmp" && mv "$AGY_SETTINGS.tmp" "$AGY_SETTINGS"
-    chmod 600 "$AGY_SETTINGS"
-
-    # Wait briefly for workspace directory (e.g., git-clone) before starting Remote Control
-    for _ in $(seq 1 30); do
-      [ -d "${local.workdir}" ] && break
-      sleep 1
-    done
-    cd "${local.workdir}" 2>/dev/null || cd "$HOME"
-
-    # Start the headless Remote Control daemon with the exact workspace name if already signed in
-    if agy login --status >/dev/null 2>&1; then
-      SERVER_STATUS="$(agy server status 2>/dev/null || true)"
-      if ! (printf '%s\n' "$SERVER_STATUS" | grep -qi "running" && printf '%s\n' "$SERVER_STATUS" | grep -qi "remote-control"); then
-        if printf '%s\n' "$SERVER_STATUS" | grep -qi "running"; then
-          agy server stop >/dev/null 2>&1 || true
-        fi
-        agy remote-control start --name "${data.coder_workspace.me.name}" </dev/null
-      fi
-    else
-      echo "Antigravity CLI is not signed in yet. Open the 'Antigravity CLI' app to sign in and start Remote Control."
-    fi
-  EOT
+  script = templatefile("${path.module}/scripts/antigravity-setup.sh.tftpl", {
+    antigravity_github_mcp_b64           = local.antigravity_github_mcp_b64
+    antigravity_activity_hook_script_b64 = local.antigravity_activity_hook_script_b64
+    workdir                              = local.workdir
+    workspace_name                       = data.coder_workspace.me.name
+  })
 }
 
 resource "coder_app" "antigravity_cli" {
@@ -519,46 +318,10 @@ resource "coder_app" "antigravity_cli" {
   icon         = "/icon/antigravity.svg"
   order        = 3
   open_in      = "tab"
-  command      = <<-EOT
-    export PATH="$HOME/.local/bin:$PATH"
-    mkdir -p "${local.workdir}"
-    cd "${local.workdir}"
-
-    if ! command -v agy >/dev/null 2>&1; then
-      echo "Waiting for Antigravity CLI installation..."
-      i=0
-      while [ "$i" -lt 60 ]; do
-        command -v agy >/dev/null 2>&1 && break
-        sleep 1
-        i=$((i + 1))
-      done
-    fi
-
-    if ! command -v agy >/dev/null 2>&1; then
-      echo "Antigravity CLI not found. Installing now..."
-      curl -fsSL https://antigravity.google/cli/install.sh | bash
-    fi
-
-    if ! agy login --status >/dev/null 2>&1; then
-      echo "Not signed in to Antigravity. Starting headless sign-in..."
-      agy login --no-browser
-    fi
-
-    if agy login --status >/dev/null 2>&1; then
-      SERVER_STATUS="$(agy server status 2>/dev/null || true)"
-      if ! (printf '%s\n' "$SERVER_STATUS" | grep -qi "running" && printf '%s\n' "$SERVER_STATUS" | grep -qi "remote-control"); then
-        if printf '%s\n' "$SERVER_STATUS" | grep -qi "running"; then
-          agy server stop >/dev/null 2>&1 || true
-        fi
-        agy remote-control start --name "${data.coder_workspace.me.name}" </dev/null
-      fi
-    fi
-
-    if agy server status 2>/dev/null | grep -qi "running"; then
-      exec agy --server
-    fi
-    exec agy
-  EOT
+  command = templatefile("${path.module}/scripts/antigravity-cli.sh.tftpl", {
+    workdir        = local.workdir
+    workspace_name = data.coder_workspace.me.name
+  })
 }
 
 module "git-clone" {
@@ -744,110 +507,24 @@ resource "docker_container" "workspace" {
   }
 
   entrypoint = ["bash", "-c"]
-  command = [<<-EOT
-    set -e
-    echo "Aligning home directory permissions..."
-    sudo chown -R 1000:1000 "$HOME" || true
-
-    # Ensure shared Mise volume directories exist and are owned by coder
-    sudo mkdir -p /opt/mise/data /opt/mise/cache
-    sudo chown -R 1000:1000 /opt/mise
-    sudo chmod -R 775 /opt/mise
-
-    # Ensure /workspaces directory exists and is owned by coder
-    sudo mkdir -p /workspaces
-    sudo chown -R 1000:1000 /workspaces
-    sudo chmod 775 /workspaces
-
-    sudo apt update
-
-    # Install nftables on demand and set up passive port ${local.coder_server_port} accounting
-    if [ ! -x /usr/sbin/nft ] && ! command -v nft >/dev/null 2>&1; then
-      sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nftables || true
-    fi
-    if [ -x /usr/sbin/nft ] || command -v nft >/dev/null 2>&1; then
-      sudo nft delete table inet coder_accounting 2>/dev/null || true
-      sudo nft -f - <<'NFT' || echo "Warning: Failed to apply nftables accounting rules"
-table inet coder_accounting {
-  chain input {
-    type filter hook input priority 0; policy accept;
-    iif "lo" tcp sport ${local.coder_server_port} counter comment "rx"
-  }
-  chain output {
-    type filter hook output priority 0; policy accept;
-    oif "lo" tcp dport ${local.coder_server_port} counter comment "tx"
-  }
-}
-NFT
-    fi
-
-    # Create certificate directory and copy system bundle for nested container runtimes
-    CERT_DIR="$HOME/.local/share/ca-certificates"
-    mkdir -p "$CERT_DIR"
-    cp -f /etc/ssl/certs/ca-certificates.crt "$CERT_DIR/ca-bundle.crt" 2>/dev/null || true
-
-    export SSL_CERT_FILE="$CERT_DIR/ca-bundle.crt"
-    export REQUESTS_CA_BUNDLE="$CERT_DIR/ca-bundle.crt"
-    export CURL_CA_BUNDLE="$CERT_DIR/ca-bundle.crt"
-    export NODE_EXTRA_CA_CERTS="$CERT_DIR/ca-bundle.crt"
-
-    # Map Coder host alias to the direct server IP
-    if ! grep -q "coder.lab.internal" /etc/hosts 2>/dev/null; then
-      echo "${local.coder_server_ip} coder.lab.internal" | sudo tee -a /etc/hosts
-    fi
-
-    # Ensure Podman global configuration sets CODER_AGENT_URL for child containers (devcontainers)
-    # Safely modify existing containers.conf without replacing its critical PinP engine settings
-    for conf in /etc/containers/containers.conf "$HOME/.config/containers/containers.conf"; do
-      if [ -f "$conf" ]; then
-        if grep -q "CODER_AGENT_URL" "$conf"; then
-          sudo sed -i 's|.*CODER_AGENT_URL=.*|  "CODER_AGENT_URL=${local.coder_server_url}",|' "$conf"
-        elif grep -q "env = \[" "$conf"; then
-          sudo sed -i '/env = \[/a \ \ "CODER_AGENT_URL=${local.coder_server_url}",' "$conf"
-        elif grep -q "\[containers\]" "$conf"; then
-          sudo sed -i '/\[containers\]/a env = [\n  "CODER_AGENT_URL=${local.coder_server_url}",\n]' "$conf"
-        fi
-      fi
-    done
-
-    # Trigger local rootless-in-rootless Podman engine socket activation if the platform supports it
-    if [ -f "/usr/local/bin/init-local-podman.sh" ]; then
-      echo "Local Podman helper script discovered. Starting system engine..."
-      /usr/local/bin/init-local-podman.sh
-    fi
-
-    # If desktop environment is enabled, write KasmVNC config to the user's home config
-    if [ "$${INSTALL_DE}" = "true" ]; then
-      echo "Writing KasmVNC config to $HOME/.vnc/kasmvnc.yaml"
-      mkdir -p "$HOME/.vnc"
-      cat > "$HOME/.vnc/kasmvnc.yaml" <<'YAML'
-network:
-  protocol: http
-  interface: 127.0.0.1
-  websocket_port: 6800
-  ssl:
-    require_ssl: false
-    pem_certificate:
-    pem_key:
-  udp:
-    public_ip: 127.0.0.1
-
-desktop:
-  gpu:
-    hw3d: true
-    drinode: /dev/dri/renderD128
-YAML
-    fi
-
-    export MISE_DATA_DIR="/opt/mise/data"
-    export MISE_CACHE_DIR="/opt/mise/cache"
-    export PATH="/opt/mise/data/shims:$HOME/.local/bin:$PATH"
-    export CODER_AGENT_URL="${local.coder_server_url}"
-
-    # Now start the Coder agent (which will connect and then run startup_script)
-    exec bash -c '${replace(replace(replace(coder_agent.main[count.index].init_script, "${trimsuffix(data.coder_workspace.me.access_url, "/")}/", local.coder_server_url), trimsuffix(data.coder_workspace.me.access_url, "/"), trimsuffix(local.coder_server_url, "/")), "/https?:\\/\\/(localhost|127\\.0\\.0\\.1):[0-9]+/", trimsuffix(local.coder_server_url, "/"))}'
-  EOT
-  ]
+  command = [templatefile("${path.module}/scripts/container-entrypoint.sh.tftpl", {
+    coder_server_ip   = local.coder_server_ip
+    coder_server_port = local.coder_server_port
+    coder_server_url  = local.coder_server_url
+    coder_init_script = replace(
+      replace(
+        replace(
+          coder_agent.main[count.index].init_script,
+          "${trimsuffix(data.coder_workspace.me.access_url, "/")}/",
+          local.coder_server_url,
+        ),
+        trimsuffix(data.coder_workspace.me.access_url, "/"),
+        trimsuffix(local.coder_server_url, "/"),
+      ),
+      "/https?:\\/\\/(localhost|127\\.0\\.0\\.1):[0-9]+/",
+      trimsuffix(local.coder_server_url, "/"),
+    )
+  })]
 
   env = [
     "CODER_AGENT_TOKEN=${coder_agent.main[count.index].token}",

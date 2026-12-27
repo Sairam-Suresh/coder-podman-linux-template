@@ -1,0 +1,101 @@
+set -e
+echo "Aligning home directory permissions..."
+sudo chown -R 1000:1000 "$HOME" || true
+
+# Ensure shared Mise volume directories exist and are owned by coder
+sudo mkdir -p /opt/mise/data /opt/mise/cache
+sudo chown -R 1000:1000 /opt/mise
+sudo chmod -R 775 /opt/mise
+
+# Ensure /workspaces directory exists and is owned by coder
+sudo mkdir -p /workspaces
+sudo chown -R 1000:1000 /workspaces
+sudo chmod 775 /workspaces
+
+sudo apt update
+
+# Install nftables on demand and set up passive port ${coder_server_port} accounting
+if [ ! -x /usr/sbin/nft ] && ! command -v nft >/dev/null 2>&1; then
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nftables || true
+fi
+if [ -x /usr/sbin/nft ] || command -v nft >/dev/null 2>&1; then
+  sudo nft delete table inet coder_accounting 2>/dev/null || true
+  sudo nft -f - <<'NFT' || echo "Warning: Failed to apply nftables accounting rules"
+table inet coder_accounting {
+  chain input {
+    type filter hook input priority 0; policy accept;
+    iif "lo" tcp sport ${coder_server_port} counter comment "rx"
+  }
+  chain output {
+    type filter hook output priority 0; policy accept;
+    oif "lo" tcp dport ${coder_server_port} counter comment "tx"
+  }
+}
+NFT
+fi
+
+# Create certificate directory and copy system bundle for nested container runtimes
+CERT_DIR="$HOME/.local/share/ca-certificates"
+mkdir -p "$CERT_DIR"
+cp -f /etc/ssl/certs/ca-certificates.crt "$CERT_DIR/ca-bundle.crt" 2>/dev/null || true
+
+export SSL_CERT_FILE="$CERT_DIR/ca-bundle.crt"
+export REQUESTS_CA_BUNDLE="$CERT_DIR/ca-bundle.crt"
+export CURL_CA_BUNDLE="$CERT_DIR/ca-bundle.crt"
+export NODE_EXTRA_CA_CERTS="$CERT_DIR/ca-bundle.crt"
+
+# Map Coder host alias to the direct server IP
+if ! grep -q "coder.lab.internal" /etc/hosts 2>/dev/null; then
+  echo "${coder_server_ip} coder.lab.internal" | sudo tee -a /etc/hosts
+fi
+
+# Ensure Podman global configuration sets CODER_AGENT_URL for child containers (devcontainers)
+# Safely modify existing containers.conf without replacing its critical PinP engine settings
+for conf in /etc/containers/containers.conf "$HOME/.config/containers/containers.conf"; do
+  if [ -f "$conf" ]; then
+    if grep -q "CODER_AGENT_URL" "$conf"; then
+      sudo sed -i 's|.*CODER_AGENT_URL=.*|  "CODER_AGENT_URL=${coder_server_url}",|' "$conf"
+    elif grep -q "env = \[" "$conf"; then
+      sudo sed -i '/env = \[/a \ \ "CODER_AGENT_URL=${coder_server_url}",' "$conf"
+    elif grep -q "\[containers\]" "$conf"; then
+      sudo sed -i '/\[containers\]/a env = [\n  "CODER_AGENT_URL=${coder_server_url}",\n]' "$conf"
+    fi
+  fi
+done
+
+# Trigger local rootless-in-rootless Podman engine socket activation if the platform supports it
+if [ -f "/usr/local/bin/init-local-podman.sh" ]; then
+  echo "Local Podman helper script discovered. Starting system engine..."
+  /usr/local/bin/init-local-podman.sh
+fi
+
+# If desktop environment is enabled, write KasmVNC config to the user's home config
+if [ "$${INSTALL_DE}" = "true" ]; then
+  echo "Writing KasmVNC config to $HOME/.vnc/kasmvnc.yaml"
+  mkdir -p "$HOME/.vnc"
+  cat > "$HOME/.vnc/kasmvnc.yaml" <<'YAML'
+network:
+  protocol: http
+  interface: 127.0.0.1
+  websocket_port: 6800
+  ssl:
+    require_ssl: false
+    pem_certificate:
+    pem_key:
+  udp:
+    public_ip: 127.0.0.1
+
+desktop:
+  gpu:
+    hw3d: true
+    drinode: /dev/dri/renderD128
+YAML
+fi
+
+export MISE_DATA_DIR="/opt/mise/data"
+export MISE_CACHE_DIR="/opt/mise/cache"
+export PATH="/opt/mise/data/shims:$HOME/.local/bin:$PATH"
+export CODER_AGENT_URL="${coder_server_url}"
+
+# Now start the Coder agent (which will connect and then run startup_script)
+exec bash -c '${coder_init_script}'
