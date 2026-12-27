@@ -72,10 +72,7 @@ jobs:
           rm -rf "$TEMPLATE_SRC_DIR"
           mkdir -p "$TEMPLATE_SRC_DIR"
 
-          cp "$GITHUB_WORKSPACE/main.tf" "$TEMPLATE_SRC_DIR/"
-          cp "$GITHUB_WORKSPACE/README.md" "$TEMPLATE_SRC_DIR/"
-          cp -r "$GITHUB_WORKSPACE/scripts" "$TEMPLATE_SRC_DIR/"
-          # cp -r "$GITHUB_WORKSPACE/images/" "$TEMPLATE_SRC_DIR/images/"
+          cp -r "$GITHUB_WORKSPACE"/* "$TEMPLATE_SRC_DIR/"
           
           ls -la "$TEMPLATE_SRC_DIR"
           coder templates push "$TEMPLATE_NAME" \
