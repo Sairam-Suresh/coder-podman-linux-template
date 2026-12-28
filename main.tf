@@ -154,9 +154,10 @@ resource "coder_agent" "main" {
   os             = "linux"
   count          = data.coder_workspace.me.start_count
   startup_script = templatefile("${path.module}/scripts/agent-startup.sh.tftpl", {
-    enable_git_clone = data.coder_parameter.enable_git_clone.value
-    workdir          = local.workdir
-    trusted          = data.coder_parameter.trusted.value
+    enable_git_clone            = data.coder_parameter.enable_git_clone.value
+    workdir                     = local.workdir
+    trusted                     = data.coder_parameter.trusted.value
+    code_server_keybindings_b64 = base64encode(file("${path.module}/code-server/keybindings.json"))
   })
 
   connection_timeout = 120

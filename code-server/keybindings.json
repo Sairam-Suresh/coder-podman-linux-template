@@ -1,0 +1,6 @@
+[
+  {
+    "key": "cmd+alt+shift+p",
+    "command": "workbench.action.showCommands"
+  }
+]
