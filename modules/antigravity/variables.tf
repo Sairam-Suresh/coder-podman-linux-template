@@ -68,9 +68,14 @@ variable "remote_control_name" {
 }
 
 variable "mcp" {
-  type        = map(any)
-  description = "Map of MCP server entries to configure in ~/.gemini/config/mcp_config.json."
+  type        = any
+  description = "Map/object of MCP server entries to configure in ~/.gemini/config/mcp_config.json (supports mixed stdio/http schemas)."
   default     = {}
+
+  validation {
+    condition     = can(keys(var.mcp))
+    error_message = "The mcp variable must be a map or object of server name to config."
+  }
 }
 
 variable "remove_unmanaged_mcps" {
