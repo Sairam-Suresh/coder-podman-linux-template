@@ -312,6 +312,7 @@ resource "coder_script" "antigravity" {
     antigravity_activity_hook_script_b64 = local.antigravity_activity_hook_script_b64
     workdir                              = local.workdir
     workspace_name                       = data.coder_workspace.me.name
+    install_de                           = data.coder_parameter.install_de.value
   })
 }
 

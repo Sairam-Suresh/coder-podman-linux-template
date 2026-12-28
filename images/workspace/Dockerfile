@@ -17,6 +17,7 @@ RUN apt-get update && \
     vim \
     jq \
     locales \
+    nftables \
     openssh-client \
     procps \
     sudo \
@@ -318,7 +319,7 @@ FROM workspace AS workspace-desktop
 USER root
 
 RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
-    text_packages=(dbus-x11 libdatetime-perl openssl ssl-cert xfce4 xfce4-goodies) && \
+    text_packages=(dbus-x11 libdatetime-perl openssl ssl-cert xfce4 xfce4-goodies wmctrl xdotool scrot at-spi2-core python3-gi gir1.2-atspi-2.0) && \
     apt-get install -y --no-install-recommends --no-install-suggests "${text_packages[@]}"
 
 RUN set -eux; \
@@ -327,6 +328,37 @@ RUN set -eux; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y /root/kasmvncserver_bookworm_1.3.2_amd64.deb /tmp/google-chrome-stable_current_amd64.deb; \
     rm -f /root/kasmvncserver_bookworm_1.3.2_amd64.deb /tmp/google-chrome-stable_current_amd64.deb; \
     rm -rf /var/lib/apt/lists/*
+
+# Install computer-use-linux MCP server globally into /usr/local (avoids /home/coder volume shadowing)
+RUN NPM_CONFIG_PREFIX=/usr/local npm install -g @avifen/computer-use-linux && \
+    npm cache clean --force
+
+# Wrapper that dynamically resolves KasmVNC's X display, XAUTHORITY, and DBus bus
+RUN cat > /usr/local/bin/kasm-mcp <<'EOF' && \
+    chmod +x /usr/local/bin/kasm-mcp
+#!/usr/bin/env bash
+export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+
+# Auto-detect active Xvnc display (e.g., :1 or :10)
+DETECTED_DISPLAY=$(ps -eo args | grep -E '[X]vnc' | grep -oE ':[0-9]+' | head -n1 || true)
+if [ -n "${DETECTED_DISPLAY:-}" ]; then
+  export DISPLAY="$DETECTED_DISPLAY"
+elif [ -z "${DISPLAY:-}" ]; then
+  export DISPLAY=":1"
+fi
+
+# Auto-detect XAUTHORITY if not already set
+if [ -z "${XAUTHORITY:-}" ] && [ -f "${HOME}/.Xauthority" ]; then
+  export XAUTHORITY="${HOME}/.Xauthority"
+fi
+
+# Ensure DBus/AT-SPI session bus is reachable if running inside the user session
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "/run/user/$(id -u)/bus" ]; then
+  export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
+fi
+
+exec computer-use-linux mcp "$@"
+EOF
 
 # Wrapper to ensure Chrome runs well inside containers (disable /dev/shm usage etc.)
 RUN cat > /usr/local/bin/google-chrome <<'EOF' && \
@@ -354,7 +386,7 @@ FROM workspace-podman AS workspace-desktop-podman
 USER root
 
 RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
-    text_packages_podman=(dbus-x11 libdatetime-perl openssl ssl-cert xfce4 xfce4-goodies) && \
+    text_packages_podman=(dbus-x11 libdatetime-perl openssl ssl-cert xfce4 xfce4-goodies wmctrl xdotool scrot at-spi2-core python3-gi gir1.2-atspi-2.0) && \
     apt-get install -y --no-install-recommends --no-install-suggests "${text_packages_podman[@]}"
 
 RUN set -eux; \
@@ -363,6 +395,37 @@ RUN set -eux; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y /root/kasmvncserver_bookworm_1.3.2_amd64.deb /tmp/google-chrome-stable_current_amd64.deb; \
     rm -f /root/kasmvncserver_bookworm_1.3.2_amd64.deb /tmp/google-chrome-stable_current_amd64.deb; \
     rm -rf /var/lib/apt/lists/*
+
+# Install computer-use-linux MCP server globally into /usr/local (avoids /home/coder volume shadowing)
+RUN NPM_CONFIG_PREFIX=/usr/local npm install -g @avifen/computer-use-linux && \
+    npm cache clean --force
+
+# Wrapper that dynamically resolves KasmVNC's X display, XAUTHORITY, and DBus bus
+RUN cat > /usr/local/bin/kasm-mcp <<'EOF' && \
+    chmod +x /usr/local/bin/kasm-mcp
+#!/usr/bin/env bash
+export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+
+# Auto-detect active Xvnc display (e.g., :1 or :10)
+DETECTED_DISPLAY=$(ps -eo args | grep -E '[X]vnc' | grep -oE ':[0-9]+' | head -n1 || true)
+if [ -n "${DETECTED_DISPLAY:-}" ]; then
+  export DISPLAY="$DETECTED_DISPLAY"
+elif [ -z "${DISPLAY:-}" ]; then
+  export DISPLAY=":1"
+fi
+
+# Auto-detect XAUTHORITY if not already set
+if [ -z "${XAUTHORITY:-}" ] && [ -f "${HOME}/.Xauthority" ]; then
+  export XAUTHORITY="${HOME}/.Xauthority"
+fi
+
+# Ensure DBus/AT-SPI session bus is reachable if running inside the user session
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "/run/user/$(id -u)/bus" ]; then
+  export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
+fi
+
+exec computer-use-linux mcp "$@"
+EOF
 
 # Wrapper to ensure Chrome runs well inside containers (disable /dev/shm usage etc.)
 RUN cat > /usr/local/bin/google-chrome <<'EOF' && \

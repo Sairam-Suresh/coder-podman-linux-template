@@ -12,12 +12,7 @@ sudo mkdir -p /workspaces
 sudo chown -R 1000:1000 /workspaces
 sudo chmod 775 /workspaces
 
-sudo apt update
-
-# Install nftables on demand and set up passive port ${coder_server_port} accounting
-if [ ! -x /usr/sbin/nft ] && ! command -v nft >/dev/null 2>&1; then
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nftables || true
-fi
+# Set up passive port ${coder_server_port} accounting (nftables is baked into the workspace image)
 if [ -x /usr/sbin/nft ] || command -v nft >/dev/null 2>&1; then
   sudo nft delete table inet coder_accounting 2>/dev/null || true
   sudo nft -f - <<'NFT' || echo "Warning: Failed to apply nftables accounting rules"
