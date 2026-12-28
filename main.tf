@@ -271,7 +271,11 @@ module "code-server" {
     "git.enableSmartCommit" : true,
     "git.confirmSync" : false,
     "workbench.iconTheme" : "catppuccin-mocha",
-    "workbench.colorTheme" : "Catppuccin Mocha"
+    "workbench.colorTheme" : "Catppuccin Mocha",
+    "window.commandCenter": false,
+    "workbench.layoutControl.enabled": false,
+    "workbench.statusBar.visible": false,
+    "chat.disableAIFeatures": true
   }
 
   open_in   = "tab"
