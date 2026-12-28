@@ -97,5 +97,8 @@ export MISE_CACHE_DIR="/opt/mise/cache"
 export PATH="/opt/mise/data/shims:$HOME/.local/bin:$PATH"
 export CODER_AGENT_URL="${coder_server_url}"
 
+# Remove stale Coder agent binaries left in /tmp from previous container starts (e.g. after host reboots)
+rm -rf /tmp/coder.*
+
 # Now start the Coder agent (which will connect and then run startup_script)
 exec bash -c '${coder_init_script}'

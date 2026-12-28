@@ -175,7 +175,7 @@ resource "coder_agent" "main" {
   metadata {
     display_name = "CPU Usage"
     key          = "0_cpu_usage"
-    script       = "sudo /tmp/coder.*/coder stat cpu"
+    script       = "sudo \"$(command -v coder)\" stat cpu"
     interval     = 10
     timeout      = 1
   }
@@ -183,7 +183,7 @@ resource "coder_agent" "main" {
   metadata {
     display_name = "RAM Usage"
     key          = "1_ram_usage"
-    script       = "sudo /tmp/coder.*/coder stat mem"
+    script       = "sudo \"$(command -v coder)\" stat mem"
     interval     = 10
     timeout      = 1
   }
