@@ -12,7 +12,7 @@ if [ "${enable_git_clone}" = "false" ]; then
 fi
 
 # Configure code-server keybindings
-code_server_user_dir="$${XDG_DATA_HOME:-$$HOME/.local/share}/code-server/User"
+code_server_user_dir="$${XDG_DATA_HOME:-$HOME/.local/share}/code-server/User"
 mkdir -p "$code_server_user_dir"
 echo "${code_server_keybindings_b64}" | base64 -d > "$code_server_user_dir/keybindings.json"
 
