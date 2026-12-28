@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="$HOME/.local/bin:$PATH"
+
+# Install Antigravity CLI on first start, or keep it up to date
+if [ "${install_antigravity}" = "true" ]; then
+  if ! command -v agy >/dev/null 2>&1; then
+    echo "Installing Antigravity CLI..."
+    curl -fsSL https://antigravity.google/cli/install.sh | bash
+  else
+    agy update >/dev/null 2>&1 || true
+  fi
+fi
+
+# Configure MCP servers for Antigravity CLI
+mkdir -p "$HOME/.gemini/config"
+MCP_CONFIG="$HOME/.gemini/config/mcp_config.json"
+if [ ! -s "$MCP_CONFIG" ] || ! jq empty "$MCP_CONFIG" >/dev/null 2>&1; then
+  echo '{}' > "$MCP_CONFIG"
+fi
+
+MCP_SERVERS="$(printf '%s' "${mcp_servers_b64}" | base64 -d)"
+MCP_REMOVE_KEYS="$(printf '%s' "${mcp_remove_keys_b64}" | base64 -d)"
+
+if [ "${remove_unmanaged_mcps}" = "true" ]; then
+  jq --argjson servers "$MCP_SERVERS" \
+    '.mcpServers = $servers' \
+    "$MCP_CONFIG" > "$MCP_CONFIG.tmp" && mv "$MCP_CONFIG.tmp" "$MCP_CONFIG"
+else
+  jq --argjson servers "$MCP_SERVERS" --argjson remove_keys "$MCP_REMOVE_KEYS" '
+    .mcpServers = (
+      ((.mcpServers // {}) + $servers)
+      | del(.[$remove_keys[]])
+    )
+  ' "$MCP_CONFIG" > "$MCP_CONFIG.tmp" && mv "$MCP_CONFIG.tmp" "$MCP_CONFIG"
+fi
+chmod 600 "$MCP_CONFIG"
+
+# Install SparkPlug activity marker hook script and register Antigravity lifecycle hooks
+if [ "${enable_activity_hook}" = "true" ]; then
+  HOOK_SCRIPT="$HOME/.gemini/config/sparkplug-activity-marker.sh"
+  printf '%s' "${antigravity_activity_hook_script_b64}" | base64 -d > "$HOOK_SCRIPT.tmp"
+  chmod 755 "$HOOK_SCRIPT.tmp"
+  mv "$HOOK_SCRIPT.tmp" "$HOOK_SCRIPT"
+
+  HOOKS_CONFIG="$HOME/.gemini/config/hooks.json"
+  if [ ! -s "$HOOKS_CONFIG" ] || ! jq -e 'type == "object"' "$HOOKS_CONFIG" >/dev/null 2>&1; then
+    echo '{}' > "$HOOKS_CONFIG"
+  fi
+  jq '
+    .["sparkplug-activity-marker"] = {
+      "PreInvocation": [
+        {
+          "type": "command",
+          "command": "~/.gemini/config/sparkplug-activity-marker.sh",
+          "timeout": 5
+        }
+      ],
+      "PreToolUse": [
+        {
+          "matcher": "*",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "~/.gemini/config/sparkplug-activity-marker.sh",
+              "timeout": 5
+            }
+          ]
+        }
+      ],
+      "PostToolUse": [
+        {
+          "matcher": "*",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "~/.gemini/config/sparkplug-activity-marker.sh",
+              "timeout": 5
+            }
+          ]
+        }
+      ],
+      "Stop": [
+        {
+          "type": "command",
+          "command": "~/.gemini/config/sparkplug-activity-marker.sh",
+          "timeout": 5
+        }
+      ]
+    }
+  ' "$HOOKS_CONFIG" > "$HOOKS_CONFIG.tmp" && mv "$HOOKS_CONFIG.tmp" "$HOOKS_CONFIG"
+  chmod 600 "$HOOKS_CONFIG"
+fi
+
+# Allow all tool calls without confirmation inside this workspace container
+if [ "${auto_approve_tools}" = "true" ]; then
+  mkdir -p "$HOME/.gemini/antigravity-cli"
+  AGY_SETTINGS="$HOME/.gemini/antigravity-cli/settings.json"
+  if [ ! -s "$AGY_SETTINGS" ] || ! jq empty "$AGY_SETTINGS" >/dev/null 2>&1; then
+    echo '{}' > "$AGY_SETTINGS"
+  fi
+  jq --arg workdir "${workdir}" '
+    .agentMode = "accept-edits" |
+    .toolPermission = "always-proceed" |
+    .artifactReviewPolicy = "always-proceed" |
+    .allowNonWorkspaceAccess = true |
+    .enableTerminalSandbox = false |
+    .sharedServer = "attach" |
+    .trustedWorkspaces = (((.trustedWorkspaces // []) + [$workdir]) | unique) |
+    .permissions = (.permissions // {}) |
+    .permissions.allow = (((.permissions.allow // []) + [
+      "read_file(*)",
+      "write_file(*)",
+      "command(*)",
+      "read_url(*)",
+      "execute_url(*)",
+      "mcp(*)"
+    ]) | unique)
+  ' "$AGY_SETTINGS" > "$AGY_SETTINGS.tmp" && mv "$AGY_SETTINGS.tmp" "$AGY_SETTINGS"
+  chmod 600 "$AGY_SETTINGS"
+fi
+
+# Wait briefly for workspace directory (e.g., git-clone) before starting Remote Control
+if [ "${enable_remote_control}" = "true" ]; then
+  for _ in $(seq 1 30); do
+    [ -d "${workdir}" ] && break
+    sleep 1
+  done
+  cd "${workdir}" 2>/dev/null || cd "$HOME"
+
+  if command -v agy >/dev/null 2>&1 && agy login --status >/dev/null 2>&1; then
+    SERVER_STATUS="$(agy server status 2>/dev/null || true)"
+    if ! (printf '%s\n' "$SERVER_STATUS" | grep -qi "running" && printf '%s\n' "$SERVER_STATUS" | grep -qi "remote-control"); then
+      if printf '%s\n' "$SERVER_STATUS" | grep -qi "running"; then
+        agy server stop >/dev/null 2>&1 || true
+      fi
+      agy remote-control start --name "${remote_control_name}" </dev/null
+    fi
+  else
+    echo "Antigravity CLI is not signed in yet. Open the 'Antigravity CLI' app to sign in and start Remote Control."
+  fi
+fi

@@ -49,18 +49,6 @@ locals {
 
   # Combine all required devices cleanly
   device_list = concat(local.gpu_devices, local.kvm_devices, local.fuse_devices)
-
-  # Base64-encoded GitHub MCP server entry for Antigravity CLI (~/.gemini/config/mcp_config.json)
-  antigravity_github_mcp_b64 = base64encode(jsonencode({
-    url = "https://api.githubcopilot.com/mcp/"
-    headers = {
-      Authorization = "Bearer ${data.coder_external_auth.github.access_token}"
-    }
-    type = "http"
-  }))
-
-  # Base64-encoded SparkPlug activity marker hook script (~/.gemini/config/sparkplug-activity-marker.sh)
-  antigravity_activity_hook_script_b64 = filebase64("${path.module}/scripts/sparkplug-activity-marker.sh")
 }
 
 data "coder_parameter" "install_de" {
@@ -300,34 +288,35 @@ module "jetbrains_gateway" {
   order      = 2
 }
 
-resource "coder_script" "antigravity" {
-  count              = data.coder_workspace.me.start_count
-  agent_id           = coder_agent.main[count.index].id
-  display_name       = "Antigravity CLI & Remote Control"
-  icon               = "/icon/antigravity.svg"
-  run_on_start       = true
-  start_blocks_login = false
-  script = templatefile("${path.module}/scripts/antigravity-setup.sh.tftpl", {
-    antigravity_github_mcp_b64           = local.antigravity_github_mcp_b64
-    antigravity_activity_hook_script_b64 = local.antigravity_activity_hook_script_b64
-    workdir                              = local.workdir
-    workspace_name                       = data.coder_workspace.me.name
-    install_de                           = data.coder_parameter.install_de.value
-  })
-}
+module "antigravity" {
+  count          = data.coder_workspace.me.start_count
+  source         = "./modules/antigravity"
+  agent_id       = coder_agent.main[count.index].id
+  workdir        = local.workdir
+  workspace_name = data.coder_workspace.me.name
+  order          = 3
 
-resource "coder_app" "antigravity_cli" {
-  count        = data.coder_workspace.me.start_count
-  agent_id     = coder_agent.main[count.index].id
-  slug         = "antigravity-cli"
-  display_name = "Antigravity CLI"
-  icon         = "/icon/antigravity.svg"
-  order        = 3
-  open_in      = "tab"
-  command = templatefile("${path.module}/scripts/antigravity-cli.sh.tftpl", {
-    workdir        = local.workdir
-    workspace_name = data.coder_workspace.me.name
-  })
+  enable_remote_control = true
+
+  mcp = merge(
+    {
+      github = {
+        type = "http"
+        url  = "https://api.githubcopilot.com/mcp/"
+        headers = {
+          Authorization = "Bearer ${data.coder_external_auth.github.access_token}"
+        }
+      }
+    },
+    data.coder_parameter.install_de.value == "true" ? {
+      desktop = {
+        command = "/usr/local/bin/kasm-mcp"
+        args    = []
+      }
+    } : {}
+  )
+
+  unmanaged_mcp_keys_to_remove = data.coder_parameter.install_de.value == "true" ? [] : ["desktop"]
 }
 
 module "git-clone" {
