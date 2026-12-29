@@ -37,6 +37,29 @@ else
 fi
 chmod 600 "$MCP_CONFIG"
 
+# Manage global Antigravity skills under ~/.gemini/config/skills/
+SKILLS_DIR="$HOME/.gemini/config/skills"
+SKILLS_MAP="$(printf '%s' "${skills_b64}" | base64 -d)"
+SKILLS_REMOVE="$(printf '%s' "${skills_to_remove_b64}" | base64 -d)"
+
+if [ "$(printf '%s' "$SKILLS_REMOVE" | jq 'length')" -gt 0 ]; then
+  while IFS= read -r skill_name; do
+    if [ -n "$skill_name" ] && [ -d "$SKILLS_DIR/$skill_name" ]; then
+      rm -rf -- "$SKILLS_DIR/$skill_name"
+    fi
+  done < <(printf '%s' "$SKILLS_REMOVE" | jq -r '.[]')
+fi
+
+if [ "$(printf '%s' "$SKILLS_MAP" | jq 'length')" -gt 0 ]; then
+  while IFS= read -r skill_name; do
+    [ -z "$skill_name" ] && continue
+    mkdir -p "$SKILLS_DIR/$skill_name"
+    printf '%s' "$SKILLS_MAP" | jq -j --arg name "$skill_name" '.[$name]' > "$SKILLS_DIR/$skill_name/SKILL.md.tmp"
+    chmod 644 "$SKILLS_DIR/$skill_name/SKILL.md.tmp"
+    mv "$SKILLS_DIR/$skill_name/SKILL.md.tmp" "$SKILLS_DIR/$skill_name/SKILL.md"
+  done < <(printf '%s' "$SKILLS_MAP" | jq -r 'keys[]')
+fi
+
 # Install SparkPlug activity marker hook script and register Antigravity lifecycle hooks
 if [ "${enable_activity_hook}" = "true" ]; then
   HOOK_SCRIPT="$HOME/.gemini/config/sparkplug-activity-marker.sh"

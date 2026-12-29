@@ -488,6 +488,12 @@ module "antigravity" {
   )
 
   unmanaged_mcp_keys_to_remove = local.install_de ? [] : ["desktop"]
+
+  skills = (local.onedrive_ro_enabled || local.onedrive_artifacts_enabled) ? {
+    "onedrive-artifacts" = file("${path.module}/skills/onedrive-artifacts/SKILL.md")
+  } : {}
+
+  skills_to_remove = (local.onedrive_ro_enabled || local.onedrive_artifacts_enabled) ? [] : ["onedrive-artifacts"]
 }
 
 module "git-clone" {

@@ -101,3 +101,25 @@ variable "auto_approve_tools" {
   description = "Configure ~/.gemini/antigravity-cli/settings.json to auto-approve tool calls in the workspace."
   default     = true
 }
+
+variable "skills" {
+  type        = map(string)
+  description = "Map of skill name to SKILL.md content to install under ~/.gemini/config/skills/<name>/SKILL.md."
+  default     = {}
+
+  validation {
+    condition     = alltrue([for name in keys(var.skills) : can(regex("^[a-z0-9][a-z0-9_-]*$", name))])
+    error_message = "Each skill name must match ^[a-z0-9][a-z0-9_-]*$."
+  }
+}
+
+variable "skills_to_remove" {
+  type        = list(string)
+  description = "Skill directory names to remove from ~/.gemini/config/skills/ (e.g. when a feature toggle is disabled)."
+  default     = []
+
+  validation {
+    condition     = alltrue([for name in var.skills_to_remove : can(regex("^[a-z0-9][a-z0-9_-]*$", name))])
+    error_message = "Each skill name to remove must match ^[a-z0-9][a-z0-9_-]*$."
+  }
+}
