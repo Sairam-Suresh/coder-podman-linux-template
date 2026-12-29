@@ -459,21 +459,6 @@ module "code-server" {
   order     = 1
 }
 
-module "jetbrains_gateway" {
-  count  = data.coder_workspace.me.start_count
-  source = "registry.coder.com/coder/jetbrains-gateway/coder"
-
-  jetbrains_ides = ["IU", "PS", "WS", "PY", "CL", "GO", "RM", "RD", "RR"]
-  default        = "IU"
-  folder         = local.workdir
-
-  version = "~> 1.0"
-
-  agent_id   = coder_agent.main[count.index].id
-  agent_name = "main"
-  order      = 2
-}
-
 module "antigravity" {
   count          = data.coder_workspace.me.start_count
   source         = "./modules/antigravity"
