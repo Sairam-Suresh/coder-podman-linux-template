@@ -49,6 +49,98 @@ locals {
 
   # Combine all required devices cleanly
   device_list = concat(local.gpu_devices, local.kvm_devices, local.fuse_devices)
+
+  # Host paths mounted by win11-onedrive-vm (container_file_t, uid/gid mapped to rootless Podman user)
+  onedrive_host_root  = "/mnt/school-onedrive"
+  artifacts_host_root = "/mnt/school-artifacts"
+
+  onedrive_forbidden_targets = [
+    "/", "/bin", "/boot", "/dev", "/etc", "/home", "/home/coder",
+    "/lib", "/lib64", "/mnt", "/opt", "/proc", "/root", "/run",
+    "/sbin", "/sys", "/tmp", "/usr", "/var", "/workspaces"
+  ]
+
+  onedrive_mounts_json_valid = data.coder_parameter.enable_onedrive.value != "true" ? true : can(jsondecode(data.coder_parameter.onedrive_mounts.value))
+
+  onedrive_raw_entries = data.coder_parameter.enable_onedrive.value == "true" && local.onedrive_mounts_json_valid ? [
+    for raw in jsondecode(data.coder_parameter.onedrive_mounts.value) : trimspace(raw)
+    if trimspace(raw) != ""
+  ] : []
+
+  onedrive_parsed_entries = [
+    for entry in local.onedrive_raw_entries : {
+      raw             = entry
+      parts           = split(":", entry)
+      subpath         = trimsuffix(trimprefix(trimspace(split(":", entry)[0]), "/"), "/")
+      explicit_target = length(split(":", entry)) == 2 ? trimspace(split(":", entry)[1]) : ""
+    }
+  ]
+
+  onedrive_mount_specs = [
+    for item in local.onedrive_parsed_entries : {
+      host_path = (
+        item.subpath == "" || item.subpath == "."
+        ? local.onedrive_host_root
+        : "${local.onedrive_host_root}/${item.subpath}"
+      )
+      container_path = (
+        item.explicit_target != ""
+        ? (item.explicit_target == "/" ? "/" : trimsuffix(item.explicit_target, "/"))
+        : (
+          item.subpath == "" || item.subpath == "."
+          ? "/mnt/onedrive"
+          : "/mnt/onedrive/${item.subpath}"
+        )
+      )
+      read_only = true
+    }
+  ]
+
+  onedrive_entries_valid = alltrue([
+    for item in local.onedrive_parsed_entries : (
+      length(item.parts) <= 2 &&
+      !can(regex("(^|/)\\.\\.($|/)", item.subpath)) &&
+      (
+        length(item.parts) == 1 || (
+          item.explicit_target != "" &&
+          startswith(item.explicit_target, "/") &&
+          !can(regex("(^|/)\\.\\.($|/)", item.explicit_target))
+        )
+      )
+    )
+  ])
+
+  onedrive_targets_valid = alltrue([
+    for spec in local.onedrive_mount_specs : (
+      startswith(spec.container_path, "/") &&
+      !contains(local.onedrive_forbidden_targets, spec.container_path) &&
+      !startswith(spec.container_path, "/etc/") &&
+      !startswith(spec.container_path, "/proc/") &&
+      !startswith(spec.container_path, "/sys/") &&
+      !startswith(spec.container_path, "/dev/")
+    )
+  ])
+
+  onedrive_targets_unique = length(distinct([for spec in local.onedrive_mount_specs : spec.container_path])) == length(local.onedrive_mount_specs)
+
+  onedrive_artifacts_enabled = data.coder_parameter.enable_onedrive_artifacts.value == "true"
+
+  onedrive_artifacts_target = (
+    trimspace(data.coder_parameter.onedrive_artifacts_path.value) == "/"
+    ? "/"
+    : trimsuffix(trimspace(data.coder_parameter.onedrive_artifacts_path.value), "/")
+  )
+
+  onedrive_artifacts_target_valid = !local.onedrive_artifacts_enabled ? true : (
+    startswith(local.onedrive_artifacts_target, "/") &&
+    !can(regex("(^|/)\\.\\.($|/)", local.onedrive_artifacts_target)) &&
+    !contains(local.onedrive_forbidden_targets, local.onedrive_artifacts_target) &&
+    !startswith(local.onedrive_artifacts_target, "/etc/") &&
+    !startswith(local.onedrive_artifacts_target, "/proc/") &&
+    !startswith(local.onedrive_artifacts_target, "/sys/") &&
+    !startswith(local.onedrive_artifacts_target, "/dev/") &&
+    !contains([for spec in local.onedrive_mount_specs : spec.container_path], local.onedrive_artifacts_target)
+  )
 }
 
 data "coder_parameter" "install_de" {
@@ -122,6 +214,48 @@ data "coder_parameter" "manual_folder_name" {
   default      = "my-workspace"
 }
 
+data "coder_parameter" "enable_onedrive" {
+  type         = "bool"
+  name         = "enable_onedrive"
+  display_name = "Mount OneDrive (Read-Only)"
+  description  = "Bind-mount configured subfolders from /mnt/school-onedrive read-only (requires win11-onedrive VM running)."
+  default      = "false"
+  mutable      = true
+}
+
+data "coder_parameter" "onedrive_mounts" {
+  type         = "list(string)"
+  form_type    = "tag-select"
+  name         = "onedrive_mounts"
+  display_name = "OneDrive Subfolder Mounts (RO)"
+  description  = "Entries as 'subpath' (mounts to /mnt/onedrive/<subpath>) or 'subpath:/container/target'. Always relative to /mnt/school-onedrive and forced read-only."
+  default      = jsonencode([])
+  mutable      = true
+}
+
+data "coder_parameter" "enable_onedrive_artifacts" {
+  type         = "bool"
+  name         = "enable_onedrive_artifacts"
+  display_name = "Mount OneDrive Artifacts (RW)"
+  description  = "Bind-mount the writable /mnt/school-artifacts share for agent outputs (requires win11-onedrive VM running)."
+  default      = "false"
+  mutable      = true
+}
+
+data "coder_parameter" "onedrive_artifacts_path" {
+  type         = "string"
+  name         = "onedrive_artifacts_path"
+  display_name = "OneDrive Artifacts Container Path"
+  description  = "Target path inside the workspace container for /mnt/school-artifacts."
+  default      = "/mnt/artifacts"
+  mutable      = true
+
+  validation {
+    regex = "^/[^:]+$"
+    error = "Must be an absolute container path starting with '/' and containing no ':'."
+  }
+}
+
 data "coder_provisioner" "me" {}
 data "coder_workspace" "me" {}
 data "coder_workspace_owner" "me" {}
@@ -151,14 +285,16 @@ resource "coder_agent" "main" {
   connection_timeout = 120
 
   env = {
-    GIT_AUTHOR_NAME     = coalesce(data.coder_workspace_owner.me.full_name, data.coder_workspace_owner.me.name)
-    GIT_AUTHOR_EMAIL    = "${data.coder_workspace_owner.me.email}"
-    GIT_COMMITTER_NAME  = coalesce(data.coder_workspace_owner.me.full_name, data.coder_workspace_owner.me.name)
-    GIT_COMMITTER_EMAIL = "${data.coder_workspace_owner.me.email}"
-    DISPLAY             = ":1"
-    MISE_DATA_DIR       = "/opt/mise/data"
-    MISE_CACHE_DIR      = "/opt/mise/cache"
-    CODER_AGENT_URL     = local.coder_server_url
+    GIT_AUTHOR_NAME        = coalesce(data.coder_workspace_owner.me.full_name, data.coder_workspace_owner.me.name)
+    GIT_AUTHOR_EMAIL       = "${data.coder_workspace_owner.me.email}"
+    GIT_COMMITTER_NAME     = coalesce(data.coder_workspace_owner.me.full_name, data.coder_workspace_owner.me.name)
+    GIT_COMMITTER_EMAIL    = "${data.coder_workspace_owner.me.email}"
+    DISPLAY                = ":1"
+    MISE_DATA_DIR          = "/opt/mise/data"
+    MISE_CACHE_DIR         = "/opt/mise/cache"
+    CODER_AGENT_URL        = local.coder_server_url
+    ONEDRIVE_MOUNTS        = join("\n", [for spec in local.onedrive_mount_specs : spec.container_path])
+    ONEDRIVE_ARTIFACTS_DIR = local.onedrive_artifacts_enabled ? local.onedrive_artifacts_target : ""
   }
 
   metadata {
@@ -574,6 +710,49 @@ resource "docker_container" "workspace" {
       container_path  = "/var/lib/containers"
       volume_name     = docker_volume.podman_storage.name
       selinux_relabel = "z"
+    }
+  }
+
+  # Read-only OneDrive reference mounts (omit selinux_relabel; host CIFS uses container_file_t)
+  dynamic "volumes" {
+    for_each = local.onedrive_mount_specs
+    content {
+      host_path      = volumes.value.host_path
+      container_path = volumes.value.container_path
+      read_only      = true
+    }
+  }
+
+  # Writable OneDrive artifacts mount (omit selinux_relabel; host CIFS uses container_file_t)
+  dynamic "volumes" {
+    for_each = local.onedrive_artifacts_enabled ? [1] : []
+    content {
+      host_path      = local.artifacts_host_root
+      container_path = local.onedrive_artifacts_target
+      read_only      = false
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = local.onedrive_mounts_json_valid
+      error_message = "onedrive_mounts must be a valid JSON list of strings."
+    }
+    precondition {
+      condition     = local.onedrive_entries_valid
+      error_message = "Each onedrive_mounts entry must be 'subpath' or 'subpath:/container/target' with no '..' segments or mode suffix (reference mounts are always read-only)."
+    }
+    precondition {
+      condition     = local.onedrive_targets_valid
+      error_message = "OneDrive mount target must be an absolute container path and cannot target system directories or root mount containers (e.g. '/', '/etc', '/workspaces', '/home/coder')."
+    }
+    precondition {
+      condition     = local.onedrive_targets_unique
+      error_message = "Each onedrive_mounts entry must map to a unique container path."
+    }
+    precondition {
+      condition     = local.onedrive_artifacts_target_valid
+      error_message = "onedrive_artifacts_path must be a unique absolute path without '..' and cannot target system directories or root mount containers."
     }
   }
 

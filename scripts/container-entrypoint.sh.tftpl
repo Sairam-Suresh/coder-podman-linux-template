@@ -1,6 +1,21 @@
 set -e
+
+# Chown entries on the same filesystem as the target directory without descending into
+# or modifying mounted filesystems (e.g. read-only CIFS OneDrive mounts or nested Podman storage).
+align_owner_same_fs() {
+  local target="$1"
+  local root_dev
+  root_dev="$(stat -c %d "$target")"
+  sudo find "$target" -xdev \( ! -uid 1000 -o ! -gid 1000 \) -print0 |
+    while IFS= read -r -d '' path; do
+      if [ "$(stat -c %d "$path" 2>/dev/null)" = "$root_dev" ]; then
+        sudo chown -h 1000:1000 "$path" || return $?
+      fi
+    done
+}
+
 echo "Aligning home directory permissions..."
-sudo chown -R 1000:1000 "$HOME" || true
+align_owner_same_fs "$HOME" || true
 
 # Ensure shared Mise volume directories exist and are owned by coder
 sudo mkdir -p /opt/mise/data /opt/mise/cache
@@ -9,7 +24,7 @@ sudo chmod -R 775 /opt/mise
 
 # Ensure /workspaces directory exists and is owned by coder
 sudo mkdir -p /workspaces
-sudo chown -R 1000:1000 /workspaces
+align_owner_same_fs /workspaces
 sudo chmod 775 /workspaces
 
 # Set up passive port ${coder_server_port} accounting (nftables is baked into the workspace image)
