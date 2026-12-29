@@ -100,6 +100,21 @@ desktop:
     hw3d: true
     drinode: /dev/dri/renderD128
 YAML
+
+  # Ensure AT-SPI accessibility env vars are present in ~/.xsessionrc (persisted home volume)
+  touch "$HOME/.xsessionrc"
+  for line in \
+    'export XDG_CURRENT_DESKTOP=xfce' \
+    'export XDG_SESSION_TYPE=x11' \
+    'export ACCESSIBILITY_ENABLED=1' \
+    'export NO_AT_BRIDGE=0' \
+    'export GTK_MODULES=gail:atk-bridge' \
+    'export QT_ACCESSIBILITY=1' \
+    'export QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1'; do
+    if ! grep -qxF "$line" "$HOME/.xsessionrc"; then
+      echo "$line" >> "$HOME/.xsessionrc"
+    fi
+  done
 fi
 
 export MISE_DATA_DIR="/opt/mise/data"

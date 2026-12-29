@@ -319,7 +319,7 @@ FROM workspace AS workspace-desktop
 USER root
 
 RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
-    text_packages=(dbus-x11 libdatetime-perl openssl ssl-cert xfce4 xfce4-goodies wmctrl xdotool scrot at-spi2-core python3-gi gir1.2-atspi-2.0) && \
+    text_packages=(dbus-x11 libdatetime-perl openssl ssl-cert xfce4 xfce4-goodies wmctrl xdotool scrot at-spi2-core libatk-adaptor python3-gi gir1.2-atspi-2.0) && \
     apt-get install -y --no-install-recommends --no-install-suggests "${text_packages[@]}"
 
 RUN set -eux; \
@@ -357,19 +357,27 @@ if [ -z "${XAUTHORITY:-}" ] && [ -f "${HOME}/.Xauthority" ]; then
   export XAUTHORITY="${HOME}/.Xauthority"
 fi
 
-# Ensure DBus/AT-SPI session bus is reachable if running inside the user session
-if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "/run/user/$(id -u)/bus" ]; then
-  export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
+# Ensure DBus/AT-SPI session bus is reachable (systemd user bus or xfce4-session bus)
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+  if [ -S "/run/user/$(id -u)/bus" ]; then
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
+  else
+    XFCE_PID=$(pgrep -u "$(id -u)" -x xfce4-session | head -n1 || true)
+    if [ -n "${XFCE_PID:-}" ] && [ -r "/proc/${XFCE_PID}/environ" ]; then
+      BUS_ADDR=$(tr '\0' '\n' < "/proc/${XFCE_PID}/environ" | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p' | head -n1 || true)
+      [ -n "${BUS_ADDR:-}" ] && export DBUS_SESSION_BUS_ADDRESS="$BUS_ADDR"
+    fi
+  fi
 fi
 
 exec computer-use-linux mcp "$@"
 EOF
 
-# Wrapper to ensure Chrome runs well inside containers (disable /dev/shm usage etc.)
+# Wrapper to ensure Chrome runs well inside containers (disable /dev/shm usage + enable AT-SPI tree)
 RUN cat > /usr/local/bin/google-chrome <<'EOF' && \
     chmod +x /usr/local/bin/google-chrome
 #!/bin/sh
-exec /usr/bin/google-chrome "$@" --disable-dev-shm-usage
+exec /usr/bin/google-chrome "$@" --disable-dev-shm-usage --force-renderer-accessibility
 EOF
 
 # Setting the required environment variables
@@ -377,7 +385,12 @@ ARG USER=coder
 RUN echo 'LANG=en_US.UTF-8' >> /etc/default/locale; \
     echo 'export GNOME_SHELL_SESSION_MODE=debian' > /home/$USER/.xsessionrc; \
     echo 'export XDG_CURRENT_DESKTOP=xfce' >> /home/$USER/.xsessionrc; \
-    echo 'export XDG_SESSION_TYPE=x11' >> /home/$USER/.xsessionrc;
+    echo 'export XDG_SESSION_TYPE=x11' >> /home/$USER/.xsessionrc; \
+    echo 'export ACCESSIBILITY_ENABLED=1' >> /home/$USER/.xsessionrc; \
+    echo 'export NO_AT_BRIDGE=0' >> /home/$USER/.xsessionrc; \
+    echo 'export GTK_MODULES=gail:atk-bridge' >> /home/$USER/.xsessionrc; \
+    echo 'export QT_ACCESSIBILITY=1' >> /home/$USER/.xsessionrc; \
+    echo 'export QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1' >> /home/$USER/.xsessionrc;
 
 USER coder
 CMD ["/bin/bash"]
@@ -391,7 +404,7 @@ FROM workspace-podman AS workspace-desktop-podman
 USER root
 
 RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
-    text_packages_podman=(dbus-x11 libdatetime-perl openssl ssl-cert xfce4 xfce4-goodies wmctrl xdotool scrot at-spi2-core python3-gi gir1.2-atspi-2.0) && \
+    text_packages_podman=(dbus-x11 libdatetime-perl openssl ssl-cert xfce4 xfce4-goodies wmctrl xdotool scrot at-spi2-core libatk-adaptor python3-gi gir1.2-atspi-2.0) && \
     apt-get install -y --no-install-recommends --no-install-suggests "${text_packages_podman[@]}"
 
 RUN set -eux; \
@@ -429,19 +442,27 @@ if [ -z "${XAUTHORITY:-}" ] && [ -f "${HOME}/.Xauthority" ]; then
   export XAUTHORITY="${HOME}/.Xauthority"
 fi
 
-# Ensure DBus/AT-SPI session bus is reachable if running inside the user session
-if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "/run/user/$(id -u)/bus" ]; then
-  export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
+# Ensure DBus/AT-SPI session bus is reachable (systemd user bus or xfce4-session bus)
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+  if [ -S "/run/user/$(id -u)/bus" ]; then
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
+  else
+    XFCE_PID=$(pgrep -u "$(id -u)" -x xfce4-session | head -n1 || true)
+    if [ -n "${XFCE_PID:-}" ] && [ -r "/proc/${XFCE_PID}/environ" ]; then
+      BUS_ADDR=$(tr '\0' '\n' < "/proc/${XFCE_PID}/environ" | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p' | head -n1 || true)
+      [ -n "${BUS_ADDR:-}" ] && export DBUS_SESSION_BUS_ADDRESS="$BUS_ADDR"
+    fi
+  fi
 fi
 
 exec computer-use-linux mcp "$@"
 EOF
 
-# Wrapper to ensure Chrome runs well inside containers (disable /dev/shm usage etc.)
+# Wrapper to ensure Chrome runs well inside containers (disable /dev/shm usage + enable AT-SPI tree)
 RUN cat > /usr/local/bin/google-chrome <<'EOF' && \
     chmod +x /usr/local/bin/google-chrome
 #!/bin/sh
-exec /usr/bin/google-chrome "$@" --disable-dev-shm-usage
+exec /usr/bin/google-chrome "$@" --disable-dev-shm-usage --force-renderer-accessibility
 EOF
 
 # Setting the required environment variables
@@ -449,7 +470,12 @@ ARG USER=coder
 RUN echo 'LANG=en_US.UTF-8' >> /etc/default/locale; \
     echo 'export GNOME_SHELL_SESSION_MODE=debian' > /home/$USER/.xsessionrc; \
     echo 'export XDG_CURRENT_DESKTOP=xfce' >> /home/$USER/.xsessionrc; \
-    echo 'export XDG_SESSION_TYPE=x11' >> /home/$USER/.xsessionrc;
+    echo 'export XDG_SESSION_TYPE=x11' >> /home/$USER/.xsessionrc; \
+    echo 'export ACCESSIBILITY_ENABLED=1' >> /home/$USER/.xsessionrc; \
+    echo 'export NO_AT_BRIDGE=0' >> /home/$USER/.xsessionrc; \
+    echo 'export GTK_MODULES=gail:atk-bridge' >> /home/$USER/.xsessionrc; \
+    echo 'export QT_ACCESSIBILITY=1' >> /home/$USER/.xsessionrc; \
+    echo 'export QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1' >> /home/$USER/.xsessionrc;
 
 USER coder
 CMD ["/bin/bash"]
