@@ -115,6 +115,11 @@ YAML
       echo "$line" >> "$HOME/.xsessionrc"
     fi
   done
+
+  # Pre-enable toolkit-accessibility in GSettings/dconf so computer-use-linux sees AT-SPI enabled
+  if command -v gsettings >/dev/null 2>&1 && command -v dbus-run-session >/dev/null 2>&1; then
+    dbus-run-session -- gsettings set org.gnome.desktop.interface toolkit-accessibility true 2>/dev/null || true
+  fi
 fi
 
 export MISE_DATA_DIR="/opt/mise/data"

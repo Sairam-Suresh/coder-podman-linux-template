@@ -319,7 +319,7 @@ FROM workspace AS workspace-desktop
 USER root
 
 RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
-    text_packages=(dbus-x11 libdatetime-perl openssl ssl-cert xfce4 xfce4-goodies wmctrl xdotool scrot at-spi2-core libatk-adaptor python3-gi gir1.2-atspi-2.0) && \
+    text_packages=(dbus-x11 libdatetime-perl openssl ssl-cert xfce4 xfce4-goodies wmctrl xdotool scrot at-spi2-core libatk-adaptor python3-gi gir1.2-atspi-2.0 libglib2.0-bin gsettings-desktop-schemas dconf-gsettings-backend dconf-cli) && \
     apt-get install -y --no-install-recommends --no-install-suggests "${text_packages[@]}"
 
 RUN set -eux; \
@@ -404,7 +404,7 @@ FROM workspace-podman AS workspace-desktop-podman
 USER root
 
 RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
-    text_packages_podman=(dbus-x11 libdatetime-perl openssl ssl-cert xfce4 xfce4-goodies wmctrl xdotool scrot at-spi2-core libatk-adaptor python3-gi gir1.2-atspi-2.0) && \
+    text_packages_podman=(dbus-x11 libdatetime-perl openssl ssl-cert xfce4 xfce4-goodies wmctrl xdotool scrot at-spi2-core libatk-adaptor python3-gi gir1.2-atspi-2.0 libglib2.0-bin gsettings-desktop-schemas dconf-gsettings-backend dconf-cli) && \
     apt-get install -y --no-install-recommends --no-install-suggests "${text_packages_podman[@]}"
 
 RUN set -eux; \
