@@ -16,8 +16,68 @@ code_server_user_dir="$${XDG_DATA_HOME:-$HOME/.local/share}/code-server/User"
 mkdir -p "$code_server_user_dir"
 echo "${code_server_keybindings_b64}" | base64 -d > "$code_server_user_dir/keybindings.json"
 
-# Automatically trust mise configuration if the workspace is marked as trusted
+# Automatically trust mise configuration and code-server workspace folder if marked as trusted
 if [ "${trusted}" = "true" ]; then
+  # Add workspace folder to code-server's per-folder trust store (state.vscdb)
+  if command -v python3 >/dev/null 2>&1; then
+    echo "Workspace is trusted. Adding ${workdir} to code-server trusted paths..."
+    code_server_db="$code_server_user_dir/globalStorage/state.vscdb"
+    mkdir -p "$code_server_user_dir/globalStorage"
+    CODE_SERVER_DB="$code_server_db" TRUST_WORKDIR="${workdir}" python3 - <<'PY' || echo "Warning: Failed to update code-server trusted paths"
+import json
+import os
+import posixpath
+import sqlite3
+
+db_path = os.environ["CODE_SERVER_DB"]
+workdir = posixpath.normpath(os.environ["TRUST_WORKDIR"])
+key = "content.trust.model.key"
+
+conn = sqlite3.connect(db_path, timeout=10.0)
+try:
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)"
+    )
+    row = conn.execute("SELECT value FROM ItemTable WHERE key = ?", (key,)).fetchone()
+    if row and row[0]:
+        raw = row[0].decode("utf-8") if isinstance(row[0], bytes) else row[0]
+        data = json.loads(raw)
+    else:
+        data = {}
+
+    trust_info = data.get("uriTrustInfo")
+    if not isinstance(trust_info, list):
+        trust_info = []
+
+    updated = False
+    for entry in trust_info:
+        uri = entry.get("uri") if isinstance(entry, dict) else None
+        if isinstance(uri, dict) and uri.get("scheme") == "file" and uri.get("path") == workdir:
+            entry["trusted"] = True
+            updated = True
+            break
+
+    if not updated:
+        trust_info.append({
+            "uri": {
+                "$mid": 1,
+                "path": workdir,
+                "scheme": "file",
+            },
+            "trusted": True,
+        })
+
+    data["uriTrustInfo"] = trust_info
+    conn.execute(
+        "INSERT OR REPLACE INTO ItemTable (key, value) VALUES (?, ?)",
+        (key, json.dumps(data, separators=(",", ":"))),
+    )
+    conn.commit()
+finally:
+    conn.close()
+PY
+  fi
+
   echo "Workspace is trusted. Authorizing mise in background..."
   (
     for i in {1..30}; do

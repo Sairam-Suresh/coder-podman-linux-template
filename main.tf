@@ -30,7 +30,7 @@ locals {
 
   selected_features = try(jsondecode(data.coder_parameter.workspace_features.value), [])
 
-  trusted                    = contains(local.selected_features, "trust_mise")
+  trusted                    = data.coder_parameter.trusted.value == "true"
   enable_gpu                 = local.install_de ? true : contains(local.selected_features, "gpu")
   enable_kvm                 = contains(local.selected_features, "kvm")
   onedrive_ro_enabled        = contains(local.selected_features, "onedrive_ro")
@@ -233,15 +233,26 @@ data "coder_parameter" "workspace_environment" {
   }
 }
 
+data "coder_parameter" "trusted" {
+  type         = "bool"
+  form_type    = "checkbox"
+  name         = "trusted"
+  display_name = "Trusted Workspace"
+  description  = "Auto-trust this workspace folder in mise and add it to code-server's trusted paths."
+  default      = "false"
+  mutable      = true
+  order        = 4
+}
+
 data "coder_parameter" "workspace_features" {
   type         = "list(string)"
   form_type    = "multi-select"
   name         = "workspace_features"
   display_name = "Features & Mounts"
-  description  = "Enable optional devices, mise auto-trust, and OneDrive CIFS mounts."
+  description  = "Enable optional devices and OneDrive CIFS mounts."
   default      = jsonencode([])
   mutable      = true
-  order        = 4
+  order        = 5
 
   option {
     name        = "GPU Acceleration"
@@ -253,12 +264,6 @@ data "coder_parameter" "workspace_features" {
     name        = "KVM Virtualization"
     value       = "kvm"
     description = "Mount /dev/kvm for nested QEMU/KVM."
-  }
-
-  option {
-    name        = "Trust mise Config"
-    value       = "trust_mise"
-    description = "Auto-authorize mise configs in the workspace folder."
   }
 
   option {
@@ -282,7 +287,7 @@ data "coder_parameter" "onedrive_mounts" {
   description  = "Used when 'OneDrive Reference (RO)' is selected. Entries: 'subpath' (→ /mnt/onedrive/<subpath>) or 'subpath:/container/target'. Always forced read-only."
   default      = jsonencode([])
   mutable      = true
-  order        = 5
+  order        = 6
 }
 
 data "coder_parameter" "onedrive_artifacts_path" {
@@ -293,7 +298,7 @@ data "coder_parameter" "onedrive_artifacts_path" {
   description  = "Container path for /mnt/school-artifacts when 'OneDrive Artifacts (RW)' is selected."
   default      = "/mnt/artifacts"
   mutable      = true
-  order        = 6
+  order        = 7
 
   validation {
     regex = "^/[^:]+$"
