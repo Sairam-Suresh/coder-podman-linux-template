@@ -10,7 +10,7 @@ This workspace separates **read-only OneDrive reference files** from a **writabl
 ## Default Paths
 
 - **Read-only reference mount(s):** Listed in `$ONEDRIVE_MOUNTS` (newline-separated container paths; defaults to `/mnt/onedrive/<subpath>`, backed by `/mnt/school-onedrive` on the host, mounted `ro`)
-- **Writable artifacts mount:** `$ONEDRIVE_ARTIFACTS_DIR` (defaults to `/mnt/artifacts`, backed by `/mnt/school-artifacts` on the host, mounted `rw`)
+- **Writable artifacts mount(s):** Listed in `$ONEDRIVE_ARTIFACTS_MOUNTS` (newline-separated container paths; defaults to `/mnt/artifacts/<subpath>`, backed by `/mnt/school-artifacts` on the host, mounted `rw`). `$ONEDRIVE_ARTIFACTS_DIR` points to the first mounted writable artifacts path when present.
 
 If either env var is empty or the path does not exist in the current workspace, check the workspace directory listing or ask the user which paths are mounted before reading or writing.
 
