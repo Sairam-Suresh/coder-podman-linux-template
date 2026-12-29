@@ -23,21 +23,28 @@ locals {
   # Unique name for containers and resources
   resource_name = "coder-${local.username}-${lower(data.coder_workspace.me.name)}"
 
-  # Calculate the working directory based on git clone settings
-  folder_name = data.coder_parameter.enable_git_clone.value == "true" ? replace(basename(try(data.coder_parameter.repo_url[0].value, "")), "/\\.git$/", "") : try(data.coder_parameter.manual_folder_name[0].value, "")
+  # Derived feature flags from consolidated Coder parameters
+  enable_git_clone    = data.coder_parameter.workspace_source.value == "git"
+  install_de          = contains(["desktop", "desktop-podman"], data.coder_parameter.workspace_environment.value)
+  enable_devcontainer = contains(["cli-podman", "desktop-podman"], data.coder_parameter.workspace_environment.value)
+
+  selected_features = try(jsondecode(data.coder_parameter.workspace_features.value), [])
+
+  trusted                    = contains(local.selected_features, "trust_mise")
+  enable_gpu                 = local.install_de ? true : contains(local.selected_features, "gpu")
+  enable_kvm                 = contains(local.selected_features, "kvm")
+  onedrive_ro_enabled        = contains(local.selected_features, "onedrive_ro")
+  onedrive_artifacts_enabled = contains(local.selected_features, "onedrive_rw")
+
+  # Calculate the working directory based on workspace source
+  folder_name = local.enable_git_clone ? replace(basename(try(data.coder_parameter.repo_url[0].value, "")), "/\\.git$/", "") : try(data.coder_parameter.manual_folder_name[0].value, "")
   workdir     = "/workspaces/${local.folder_name}"
-
-  # Whether GPU device mounts should be enabled (true when install_de is selected)
-  enable_gpu = data.coder_parameter.install_de.value == "true" ? true : (data.coder_parameter.enable_gpu.value == "true")
-
-  # Whether hardware virtualization (KVM) should be enabled
-  enable_kvm = data.coder_parameter.enable_kvm.value == "true"
 
   # Select container image dynamically across the 4 workspace combinations
   container_image = (
-    data.coder_parameter.install_de.value == "true" && data.coder_parameter.enable_devcontainer.value == "true" ? docker_image.workspace_desktop_podman.image_id : (
-      data.coder_parameter.install_de.value == "true" && data.coder_parameter.enable_devcontainer.value == "false" ? docker_image.workspace_desktop.image_id : (
-        data.coder_parameter.enable_devcontainer.value == "true" && data.coder_parameter.install_de.value == "false" ? docker_image.workspace_podman.image_id : docker_image.workspace.image_id
+    data.coder_parameter.workspace_environment.value == "desktop-podman" ? docker_image.workspace_desktop_podman.image_id : (
+      data.coder_parameter.workspace_environment.value == "desktop" ? docker_image.workspace_desktop.image_id : (
+        data.coder_parameter.workspace_environment.value == "cli-podman" ? docker_image.workspace_podman.image_id : docker_image.workspace.image_id
       )
     )
   )
@@ -45,7 +52,7 @@ locals {
   # Compile standard hardware devices to mount
   gpu_devices  = local.enable_gpu ? ["/dev/dri/card1", "/dev/dri/renderD128"] : []
   kvm_devices  = local.enable_kvm ? ["/dev/kvm"] : []
-  fuse_devices = data.coder_parameter.enable_devcontainer.value == "true" ? ["/dev/fuse"] : []
+  fuse_devices = local.enable_devcontainer ? ["/dev/fuse"] : []
 
   # Combine all required devices cleanly
   device_list = concat(local.gpu_devices, local.kvm_devices, local.fuse_devices)
@@ -60,9 +67,9 @@ locals {
     "/sbin", "/sys", "/tmp", "/usr", "/var", "/workspaces"
   ]
 
-  onedrive_mounts_json_valid = data.coder_parameter.enable_onedrive.value != "true" ? true : can(jsondecode(data.coder_parameter.onedrive_mounts.value))
+  onedrive_mounts_json_valid = !local.onedrive_ro_enabled ? true : can(jsondecode(data.coder_parameter.onedrive_mounts.value))
 
-  onedrive_raw_entries = data.coder_parameter.enable_onedrive.value == "true" && local.onedrive_mounts_json_valid ? [
+  onedrive_raw_entries = local.onedrive_ro_enabled && local.onedrive_mounts_json_valid ? [
     for raw in jsondecode(data.coder_parameter.onedrive_mounts.value) : trimspace(raw)
     if trimspace(raw) != ""
   ] : []
@@ -123,8 +130,6 @@ locals {
 
   onedrive_targets_unique = length(distinct([for spec in local.onedrive_mount_specs : spec.container_path])) == length(local.onedrive_mount_specs)
 
-  onedrive_artifacts_enabled = data.coder_parameter.enable_onedrive_artifacts.value == "true"
-
   onedrive_artifacts_target = (
     trimspace(data.coder_parameter.onedrive_artifacts_path.value) == "/"
     ? "/"
@@ -143,84 +148,130 @@ locals {
   )
 }
 
-data "coder_parameter" "install_de" {
-  type         = "bool"
-  name         = "install_de"
-  display_name = "Desktop Environment"
-  description  = "Install XFCE, KasmVNC, and Google Chrome for GUI access? (Uses enterprise-desktop image)"
-  default      = "false"
-  mutable      = true
-}
-
-data "coder_parameter" "enable_git_clone" {
-  type         = "bool"
-  name         = "enable_git_clone"
-  display_name = "Clone a Repository?"
-  description  = "If yes, enter the cloning URL. Else, provide a local folder name to create"
-  default      = "false"
-  form_type    = "checkbox"
-}
-
-data "coder_parameter" "enable_devcontainer" {
-  type         = "bool"
-  name         = "enable_devcontainer"
-  display_name = "Enable Devcontainers"
-  description  = "Installs local Podman engine to support nested execution environments."
-  default      = "false"
-  mutable      = true
-}
-
-data "coder_parameter" "trusted" {
-  type         = "bool"
-  name         = "trusted"
-  display_name = "Trusted?"
-  description  = "Mark this workspace directory as trusted to automatically authorize mise configurations."
-  default      = "false"
-  mutable      = true
-}
-
-data "coder_parameter" "enable_gpu" {
-  type         = "bool"
-  name         = "enable_gpu"
-  display_name = "Enable GPU Acceleration"
-  description  = "Mount host GPU devices /dev/dri/card1 and /dev/dri/renderD128 into the workspace container for hardware acceleration."
-  default      = data.coder_parameter.install_de.value == "true" ? "true" : "false"
-  mutable      = true
-}
-
-data "coder_parameter" "enable_kvm" {
-  type         = "bool"
-  name         = "enable_kvm"
-  display_name = "Hardware Virtualization (KVM)"
-  description  = "Mount host /dev/kvm into the workspace container to support nested hardware-accelerated VMs (QEMU/KVM)."
-  default      = "false"
-  mutable      = true
-}
-
-data "coder_parameter" "repo_url" {
-  count        = data.coder_parameter.enable_git_clone.value == "true" ? 1 : 0
+data "coder_parameter" "workspace_source" {
   type         = "string"
-  name         = "repo_url"
-  display_name = "Git Repository URL"
-  default      = "https://github.com/coder/coder"
+  form_type    = "radio"
+  name         = "workspace_source"
+  display_name = "Workspace Source"
+  description  = "Start with an empty folder or clone a Git repository into /workspaces."
+  default      = "local"
+  order        = 1
+
+  option {
+    name        = "Empty folder"
+    value       = "local"
+    description = "Create a new folder in /workspaces."
+    icon        = "/icon/folder.svg"
+  }
+
+  option {
+    name        = "Clone Git repo"
+    value       = "git"
+    description = "Clone a repository into /workspaces on creation."
+    icon        = "/icon/git.svg"
+  }
 }
 
 data "coder_parameter" "manual_folder_name" {
-  count        = data.coder_parameter.enable_git_clone.value == "false" ? 1 : 0
+  count        = local.enable_git_clone ? 0 : 1
   type         = "string"
+  form_type    = "input"
   name         = "manual_folder_name"
-  display_name = "New Folder Name"
-  description  = "Enter the name of the folder to create in /workspaces."
+  display_name = "Folder Name"
+  description  = "Folder name to create inside /workspaces."
   default      = "my-workspace"
+  order        = 2
 }
 
-data "coder_parameter" "enable_onedrive" {
-  type         = "bool"
-  name         = "enable_onedrive"
-  display_name = "Mount OneDrive (Read-Only)"
-  description  = "Bind-mount configured subfolders from /mnt/school-onedrive read-only (requires win11-onedrive VM running)."
-  default      = "false"
+data "coder_parameter" "repo_url" {
+  count        = local.enable_git_clone ? 1 : 0
+  type         = "string"
+  form_type    = "input"
+  name         = "repo_url"
+  display_name = "Git Repository URL"
+  description  = "Repository URL to clone into /workspaces."
+  default      = "https://github.com/coder/coder"
+  order        = 2
+}
+
+data "coder_parameter" "workspace_environment" {
+  type         = "string"
+  form_type    = "radio"
+  name         = "workspace_environment"
+  display_name = "Environment"
+  description  = "Select the workspace runtime image (CLI or Desktop, optionally with nested Podman)."
+  default      = "cli"
   mutable      = true
+  order        = 3
+
+  option {
+    name        = "CLI"
+    value       = "cli"
+    description = "Lightweight terminal workspace."
+    icon        = "/icon/terminal.svg"
+  }
+
+  option {
+    name        = "CLI + Devcontainers"
+    value       = "cli-podman"
+    description = "Terminal workspace with nested rootless Podman."
+    icon        = "/icon/docker.svg"
+  }
+
+  option {
+    name        = "Desktop (GUI)"
+    value       = "desktop"
+    description = "XFCE, KasmVNC, Chrome, and GPU acceleration."
+    icon        = "/icon/desktop.svg"
+  }
+
+  option {
+    name        = "Desktop + Devcontainers"
+    value       = "desktop-podman"
+    description = "GUI desktop with GPU and nested rootless Podman."
+    icon        = "/icon/desktop.svg"
+  }
+}
+
+data "coder_parameter" "workspace_features" {
+  type         = "list(string)"
+  form_type    = "multi-select"
+  name         = "workspace_features"
+  display_name = "Features & Mounts"
+  description  = "Enable optional devices, mise auto-trust, and OneDrive CIFS mounts."
+  default      = jsonencode([])
+  mutable      = true
+  order        = 4
+
+  option {
+    name        = "GPU Acceleration"
+    value       = "gpu"
+    description = "Mount /dev/dri/card1 & renderD128 (always on for Desktop)."
+  }
+
+  option {
+    name        = "KVM Virtualization"
+    value       = "kvm"
+    description = "Mount /dev/kvm for nested QEMU/KVM."
+  }
+
+  option {
+    name        = "Trust mise Config"
+    value       = "trust_mise"
+    description = "Auto-authorize mise configs in the workspace folder."
+  }
+
+  option {
+    name        = "OneDrive Reference (RO)"
+    value       = "onedrive_ro"
+    description = "Bind-mount subfolders from /mnt/school-onedrive read-only (requires VM running)."
+  }
+
+  option {
+    name        = "OneDrive Artifacts (RW)"
+    value       = "onedrive_rw"
+    description = "Bind-mount /mnt/school-artifacts read-write for agent outputs (requires VM running)."
+  }
 }
 
 data "coder_parameter" "onedrive_mounts" {
@@ -228,27 +279,21 @@ data "coder_parameter" "onedrive_mounts" {
   form_type    = "tag-select"
   name         = "onedrive_mounts"
   display_name = "OneDrive Subfolder Mounts (RO)"
-  description  = "Entries as 'subpath' (mounts to /mnt/onedrive/<subpath>) or 'subpath:/container/target'. Always relative to /mnt/school-onedrive and forced read-only."
+  description  = "Used when 'OneDrive Reference (RO)' is selected. Entries: 'subpath' (→ /mnt/onedrive/<subpath>) or 'subpath:/container/target'. Always forced read-only."
   default      = jsonencode([])
   mutable      = true
-}
-
-data "coder_parameter" "enable_onedrive_artifacts" {
-  type         = "bool"
-  name         = "enable_onedrive_artifacts"
-  display_name = "Mount OneDrive Artifacts (RW)"
-  description  = "Bind-mount the writable /mnt/school-artifacts share for agent outputs (requires win11-onedrive VM running)."
-  default      = "false"
-  mutable      = true
+  order        = 5
 }
 
 data "coder_parameter" "onedrive_artifacts_path" {
   type         = "string"
+  form_type    = "input"
   name         = "onedrive_artifacts_path"
-  display_name = "OneDrive Artifacts Container Path"
-  description  = "Target path inside the workspace container for /mnt/school-artifacts."
+  display_name = "OneDrive Artifacts Path"
+  description  = "Container path for /mnt/school-artifacts when 'OneDrive Artifacts (RW)' is selected."
   default      = "/mnt/artifacts"
   mutable      = true
+  order        = 6
 
   validation {
     regex = "^/[^:]+$"
@@ -276,9 +321,9 @@ resource "coder_agent" "main" {
   os             = "linux"
   count          = data.coder_workspace.me.start_count
   startup_script = templatefile("${path.module}/scripts/agent-startup.sh.tftpl", {
-    enable_git_clone            = data.coder_parameter.enable_git_clone.value
+    enable_git_clone            = local.enable_git_clone ? "true" : "false"
     workdir                     = local.workdir
-    trusted                     = data.coder_parameter.trusted.value
+    trusted                     = local.trusted ? "true" : "false"
     code_server_keybindings_b64 = base64encode(file("${path.module}/code-server/keybindings.json"))
   })
 
@@ -444,7 +489,7 @@ module "antigravity" {
         }
       }
     },
-    data.coder_parameter.install_de.value == "true" ? {
+    local.install_de ? {
       desktop = {
         command = "/usr/local/bin/kasm-mcp"
         args    = []
@@ -452,11 +497,11 @@ module "antigravity" {
     } : {}
   )
 
-  unmanaged_mcp_keys_to_remove = data.coder_parameter.install_de.value == "true" ? [] : ["desktop"]
+  unmanaged_mcp_keys_to_remove = local.install_de ? [] : ["desktop"]
 }
 
 module "git-clone" {
-  count    = (data.coder_workspace.me.start_count > 0 && data.coder_parameter.enable_git_clone.value == "true") ? 1 : 0
+  count    = (data.coder_workspace.me.start_count > 0 && local.enable_git_clone) ? 1 : 0
   source   = "registry.coder.com/coder/git-clone/coder"
   version  = "~> 1.0"
   agent_id = coder_agent.main[0].id
@@ -465,7 +510,7 @@ module "git-clone" {
 }
 
 module "kasmvnc" {
-  count               = (data.coder_workspace.me.start_count > 0 && data.coder_parameter.install_de.value == "true") ? 1 : 0
+  count               = (data.coder_workspace.me.start_count > 0 && local.install_de) ? 1 : 0
   source              = "registry.coder.com/coder/kasmvnc/coder"
   version             = "1.2.3"
   agent_id            = coder_agent.main[0].id
@@ -627,14 +672,14 @@ resource "docker_container" "workspace" {
   userns_mode = "keep-id:uid=1000,gid=1000"
   user        = "1000:1000"
 
-  security_opts = data.coder_parameter.enable_devcontainer.value == "true" ? [
+  security_opts = local.enable_devcontainer ? [
     "label:disable",
     "seccomp=unconfined",
     "unmask=all"
   ] : []
 
   capabilities {
-    add = data.coder_parameter.enable_devcontainer.value == "true" ? ["SYS_ADMIN", "SYS_PTRACE", "NET_ADMIN"] : ["NET_ADMIN"]
+    add = local.enable_devcontainer ? ["SYS_ADMIN", "SYS_PTRACE", "NET_ADMIN"] : ["NET_ADMIN"]
   }
 
   entrypoint = ["bash", "-c"]
@@ -660,7 +705,7 @@ resource "docker_container" "workspace" {
   env = [
     "CODER_AGENT_TOKEN=${coder_agent.main[count.index].token}",
     "CODER_AGENT_URL=${local.coder_server_url}",
-    "INSTALL_DE=${data.coder_parameter.install_de.value}",
+    "INSTALL_DE=${local.install_de ? "true" : "false"}",
     "MISE_DATA_DIR=/opt/mise/data",
     "MISE_CACHE_DIR=/opt/mise/cache"
   ]
@@ -669,13 +714,13 @@ resource "docker_container" "workspace" {
   volumes {
     container_path  = "/home/coder"
     volume_name     = docker_volume.home_volume.name
-    selinux_relabel = data.coder_parameter.enable_devcontainer.value == "true" ? "z" : "Z"
+    selinux_relabel = local.enable_devcontainer ? "z" : "Z"
   }
 
   volumes {
     container_path  = "/workspaces"
     volume_name     = docker_volume.workspaces_volume.name
-    selinux_relabel = data.coder_parameter.enable_devcontainer.value == "true" ? "z" : "Z"
+    selinux_relabel = local.enable_devcontainer ? "z" : "Z"
   }
 
   # Mount shared Mise tools and plugins across workspaces
@@ -695,7 +740,7 @@ resource "docker_container" "workspace" {
   # Mount the workspace-specific Podman cache named volume directly into Podman's local rootless storage path
   # This isolates image cache storage uniquely per workspace while enabling full read-write speed.
   dynamic "volumes" {
-    for_each = data.coder_parameter.enable_devcontainer.value == "true" ? [1] : []
+    for_each = local.enable_devcontainer ? [1] : []
     content {
       volume_name     = docker_volume.podman_cache.name
       container_path  = "/home/coder/.local/share/containers"
@@ -705,7 +750,7 @@ resource "docker_container" "workspace" {
   }
 
   dynamic "volumes" {
-    for_each = data.coder_parameter.enable_devcontainer.value == "true" ? [1] : []
+    for_each = local.enable_devcontainer ? [1] : []
     content {
       container_path  = "/var/lib/containers"
       volume_name     = docker_volume.podman_storage.name
@@ -786,13 +831,13 @@ resource "docker_container" "workspace" {
 }
 
 resource "coder_devcontainer" "devcontainer" {
-  count            = (data.coder_workspace.me.start_count > 0 && data.coder_parameter.enable_devcontainer.value == "true") ? data.coder_workspace.me.start_count : 0
+  count            = (data.coder_workspace.me.start_count > 0 && local.enable_devcontainer) ? data.coder_workspace.me.start_count : 0
   agent_id         = coder_agent.main[count.index].id
   workspace_folder = local.workdir
 }
 
 module "code-server-subagent" {
-  count      = (data.coder_workspace.me.start_count > 0 && data.coder_parameter.enable_devcontainer.value == "true") ? 1 : 0
+  count      = (data.coder_workspace.me.start_count > 0 && local.enable_devcontainer) ? 1 : 0
   source     = "registry.coder.com/coder/code-server/coder"
   version    = "~> 1.0"
   folder     = local.workdir
