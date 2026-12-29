@@ -339,6 +339,11 @@ RUN cat > /usr/local/bin/kasm-mcp <<'EOF' && \
 #!/usr/bin/env bash
 export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
 
+# Force X11 session detection so computer-use-linux selects xdotool instead of ydotool
+export XDG_SESSION_TYPE="x11"
+export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-XFCE}"
+unset WAYLAND_DISPLAY
+
 # Auto-detect active Xvnc display (e.g., :1 or :10)
 DETECTED_DISPLAY=$(ps -eo args | grep -E '[X]vnc' | grep -oE ':[0-9]+' | head -n1 || true)
 if [ -n "${DETECTED_DISPLAY:-}" ]; then
@@ -405,6 +410,11 @@ RUN cat > /usr/local/bin/kasm-mcp <<'EOF' && \
     chmod +x /usr/local/bin/kasm-mcp
 #!/usr/bin/env bash
 export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+
+# Force X11 session detection so computer-use-linux selects xdotool instead of ydotool
+export XDG_SESSION_TYPE="x11"
+export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-XFCE}"
+unset WAYLAND_DISPLAY
 
 # Auto-detect active Xvnc display (e.g., :1 or :10)
 DETECTED_DISPLAY=$(ps -eo args | grep -E '[X]vnc' | grep -oE ':[0-9]+' | head -n1 || true)
